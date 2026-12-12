@@ -351,8 +351,11 @@ function allowedDestinationUrl(value, platform, targetType) {
     parsed.search = "";
   }
   if (platform === "facebook" && targetType === "page" && /\/groups(?:\/|$)/i.test(parsed.pathname)) return "";
-  if (platform === "facebook" && targetType === "people" &&
-      !/^\/people\/[^/]+(?:\/[^/]+)?$/i.test(path) && path !== "/profile.php") return "";
+  if (platform === "facebook" && targetType === "people") {
+    const isNamedProfile = /^\/people\/[^/]+(?:\/[^/]+)?$/i.test(path) ||
+      /^\/(?!groups?(?:\/|$)|pages?(?:\/|$)|watch(?:\/|$)|marketplace(?:\/|$)|events?(?:\/|$)|reel(?:\/|$)|stories(?:\/|$)|posts?(?:\/|$)|login(?:\/|$)|checkpoint(?:\/|$)|help(?:\/|$)|settings(?:\/|$)|privacy(?:\/|$)|photo\.php$|permalink\.php$|profile\.php$)[^/]+$/i.test(path);
+    if (!isNamedProfile && path !== "/profile.php") return "";
+  }
   // Tracking parameters and trailing slashes must not create duplicate destinations.
   if (platform !== "telegram" && !(platform === "facebook" && targetType === "people" && path === "/profile.php")) parsed.search = "";
   if (platform === "tiktok" || platform === "x" || platform === "linkedin" || platform === "pinterest") {
