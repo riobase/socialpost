@@ -125,8 +125,8 @@
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
 <div class="field countfield"><label for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
 <div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search selected platforms</button></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find a word in posts</option></select></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Matching posts / destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
-<div id="postSearchHelp" class="notice bluebox hidden">Posts mode searches inside the Facebook destinations you have saved and selected below. It requests up to 100 matching public posts per destination. Public search indexes do not provide a complete Facebook timeline, so this is not a guaranteed scan of the newest 100 posts. The author and post text are shown when Facebook makes them publicly accessible; otherwise the result is marked as an indexed snippet.</div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find a word in posts</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">Where to search (destination name/topic)</label><input id="postTargetTopic" placeholder="e.g. Iraqi laptop buy and sell groups"></div><div class="field countfield" id="postTargetCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Matching posts / destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
+<div id="postSearchHelp" class="notice bluebox hidden">Post mode is a two-part search: choose Facebook Groups, Pages, or People above; enter the destination name/topic here; then enter the word to find in posts in the main search box. smpost first finds matching public destinations, then searches public web indexes for posts associated with each one. It does not need saved destinations. “100” means up to 100 indexed matches per destination—not a guaranteed scan of the latest 100 Facebook posts. Complete post text and writer names appear only when Facebook exposes them publicly.</div>
 <div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div><div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
 <div id="searchMsg" class="small muted" aria-live="polite"></div><div class="small muted">Result order: relevant destinations first; when a public follower, member, or subscriber count is available, higher counts rank first. Missing counts are never estimated. Select results manually to save them.</div><div id="searchResults" class="searchResults"></div><div class="line"></div><div class="sectiontitle compact"><h3>Your destinations</h3></div><div id="destList" class="list"></div></section>
 <section class="card composerCard"><div class="sectiontitle"><h2>Create post</h2></div><div class="field"><label>Post text</label><textarea id="caption" maxlength="10000" placeholder="Write your post..."></textarea><div class="small muted" id="charCount">0 / 10,000</div></div><div class="field"><label>Photos and videos</label><input id="files" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,video/webm" multiple><div id="mediaPreview" class="media"></div></div></section>
@@ -311,47 +311,65 @@ function setSearchType(index,type){platformSearches[index].type=type}
 function addSearchPlatform(){if(platformSearches.length>=Object.keys(PLATFORM_TYPES).length){$('searchMsg').textContent='All supported platforms are already added.';return}var used=new Set(platformSearches.map(function(x){return x.platform}));var next=Object.keys(PLATFORM_TYPES).find(function(x){return !used.has(x)});platformSearches.push({platform:next,type:PLATFORM_TYPES[next][0][0]});renderPlatformSearchRows();$('searchMsg').textContent='Platform added. All selected platforms will be searched together.'}
 function removeSearchPlatform(index){if(platformSearches.length<=1)return;platformSearches.splice(index,1);renderPlatformSearchRows()}
 function platformTypeLabel(platform,type){var items=PLATFORM_TYPES[platform]||[];var found=items.find(function(x){return x[0]===type});return found?found[1]:type}
-function searchModeChanged(){var posts=$('searchMode').value==='posts';$('postLimitWrap').classList.toggle('hidden',!posts);$('postSearchHelp').classList.toggle('hidden',!posts);$('topicLabel').textContent=posts?'Word or phrase to find':'Search topic';$('topic').placeholder=posts?'e.g. laptop':'e.g. education'}
+
+function searchModeChanged(){
+ var posts=$('searchMode').value==='posts';
+ $('postLimitWrap').classList.toggle('hidden',!posts);
+ $('postTargetTopicWrap').classList.toggle('hidden',!posts);
+ $('postSearchHelp').classList.toggle('hidden',!posts);
+ $('topicLabel').textContent=posts?'Word or phrase to find in posts':'Search topic';
+ $('topic').placeholder=posts?'e.g. laptop':'e.g. education';
+ $('searchCountLabel').textContent=posts?'Destinations to search':'Results per platform';
+ $('searchCount').max=posts?'20':'300';
+ if(posts&&Number($('searchCount').value)>20)$('searchCount').value='10';
+}
 async function discover(){
- var topic=$('topic').value.trim(),mode=$('searchMode').value,location=$('searchLocation').value.trim();
- var limit=mode==='posts'?Number($('postLimit').value):Number($('searchCount').value);
- if(!topic){$('searchMsg').textContent=mode==='posts'?'Enter a word or phrase to find in posts.':'Enter a search topic.';return}
- if(!Number.isInteger(limit)||limit<1||limit>(mode==='posts'?100:300)){$('searchMsg').textContent=mode==='posts'?'Enter a whole number from 1 to 100 posts per destination.':'Enter a whole number from 1 to 300 results per platform.';return}
+ var mode=$('searchMode').value,keyword=$('topic').value.trim(),location=$('searchLocation').value.trim();
+ var limit=Number(mode==='posts'?$('postLimit').value:$('searchCount').value);
+ if(!keyword){$('searchMsg').textContent=mode==='posts'?'Enter the word or phrase to find inside posts.':'Enter a search topic.';return}
+ if(!Number.isInteger(limit)||limit<1||limit>(mode==='posts'?100:300)){$('searchMsg').textContent=mode==='posts'?'Enter a whole number from 1 to 100 matching posts per destination.':'Enter a whole number from 1 to 300 results per platform.';return}
  if(!SEARCH_API){$('searchMsg').textContent='Connect your search backend above before searching.';return}
  if(location)localStorage.setItem('smp_search_location_v1',location);
  $('searchResults').innerHTML='';
  try{
-  var batches=[];
   if(mode==='posts'){
+   var targetTopic=$('postTargetTopic').value.trim(),destLimit=Number($('searchCount').value);
+   if(!targetTopic){$('searchMsg').textContent='Enter the name or topic of the Facebook destination(s) to search. For example: Iraqi laptop groups.';return}
+   if(!Number.isInteger(destLimit)||destLimit<1||destLimit>20){$('searchMsg').textContent='Choose between 1 and 20 destinations to search.';return}
    var unsupported=platformSearches.some(function(row){return row.platform!=='facebook'||!['group','page','people'].includes(row.type)});
-   if(unsupported){$('searchMsg').textContent='Post search currently supports Facebook public Groups, Pages, and indexed personal profiles. Set every search row to one of these Facebook types.';return}
-   var targets=[];
-   platformSearches.forEach(function(row){
-    state.destinations.filter(function(d){return d.platform==='facebook'&&d.type===row.type&&selectedDestinationIds.has(d.id)}).forEach(function(d){if(!targets.some(function(t){return t.id===d.id}))targets.push(d)});
-   });
-   if(!targets.length){$('searchMsg').textContent='Select one or more saved Facebook destinations in “Your destinations” first, then search again.';return}
-   if(targets.length>20){$('searchMsg').textContent='Select no more than 20 destinations per search to keep the public search requests reliable.';return}
-   $('searchMsg').textContent='Searching public posts inside '+targets.length+' selected destination(s)…';
-   batches=await Promise.all(targets.map(async function(target){
+   if(unsupported){$('searchMsg').textContent='Post search currently supports Facebook public Groups, Pages, and indexed personal profiles. Set the platform to Facebook and choose the destination type above.';return}
+   $('searchMsg').textContent='Step 1/2: finding Facebook '+platformTypeLabel('facebook',platformSearches[0].type).toLowerCase()+' matching “'+targetTopic+'”…';
+   var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
+    var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
+    var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
+    var data=await response.json();
+    if(!response.ok)throw Error(data.error||'Destination search failed');
+    return (data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})});
+   }));
+   var targets=[],targetSeen=new Set();
+   discoveryBatches.flat().forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}});
+   if(!targets.length){$('searchMsg').textContent='No public Facebook destinations were indexed for “'+targetTopic+'”. Try a broader destination name/topic, or switch “What to find” between Groups, Pages, and People.';return}
+   $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
+   var batches=await Promise.all(targets.slice(0,destLimit).map(async function(target){
     try{
-     var params=new URLSearchParams({q:topic,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),target_url:target.url,target_name:target.name});
+     var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),target_url:target.url,target_name:target.title||target.name||target.url});
      var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
      var data=await response.json();
-     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
-     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.name})}),searchSources:data.search_sources||null,error:''};
-    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.message||'Post search failed'}}
+     if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
+     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),error:''};
+    }catch(error){return {target:target,results:[],error:error.message||'Post search failed'}}
    }));
    var seenPosts=new Set();
    searchResults=batches.flatMap(function(batch){return batch.results}).filter(function(r){var key=r.url;if(seenPosts.has(key))return false;seenPosts.add(key);return true});
    renderSearchResults();setConnection(true,'Search backend connected.');
-   var summary=batches.map(function(batch){return batch.target.name+': '+(batch.error?'search error ('+batch.error+')':batch.results.length+' matching post(s)')}).join(' · ');
-   $('searchMsg').textContent=searchResults.length?'Found '+searchResults.length+' matching public post result(s). '+summary+'. Requested up to '+limit+' results per destination.':'No matching indexed public posts were returned. '+summary+'. This does not prove the destination has no matching posts; Facebook may not expose its posts to public search.';
+   var summary=batches.map(function(batch){return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' post(s)')}).join(' · ');
+   $('searchMsg').textContent=searchResults.length?'Found '+searchResults.length+' matching indexed public post(s). '+summary+'. Limit: up to '+limit+' per destination.':'Found '+targets.length+' destination(s), but no matching public posts were indexed. '+summary+'. This does not prove the destinations have no matching posts; Facebook may not expose their posts publicly.';
    return;
   }
   $('searchMsg').textContent='Searching '+platformSearches.length+' selected platform(s)…';
-  batches=await Promise.all(platformSearches.map(async function(row){
+  var batches=await Promise.all(platformSearches.map(async function(row){
    try{
-    var url=SEARCH_API+'/api/discover?'+new URLSearchParams({q:topic,location:location,platform:row.platform,type:row.type,limit:limit});
+    var url=SEARCH_API+'/api/discover?'+new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
     var response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'}),data=await response.json();
     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
     return {row:row,results:(data.results||[]).map(function(r){return Object.assign({},r,{platform:row.platform,type:row.type})}),locationRelaxed:!!data.location_relaxed,searchSources:data.search_sources||null,error:''};
@@ -363,7 +381,7 @@ async function discover(){
   var summary=batches.map(function(batch){var label=names(batch.row.platform)+' — '+platformTypeLabel(batch.row.platform,batch.row.type);return label+': '+(batch.error?'search error ('+batch.error+')':batch.results.length+' found'+(batch.locationRelaxed?' (broader location search)':''))}).join(' · ');
   if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' unique result(s). '+summary+'. Limit: '+limit+' per platform.'}
   else if(batches.every(function(batch){return !!batch.error})){$('searchMsg').textContent='The search service responded with errors: '+summary+'. Check the connection or retry.'}
-  else{var unavailable=Array.from(new Set(batches.flatMap(function(batch){return batch.searchSources&&Array.isArray(batch.searchSources.providers)?batch.searchSources.providers.filter(function(p){return p.failed_calls>0&&p.successful_calls===0}).map(function(p){return p.provider}):[]})));$('searchMsg').textContent='No indexed public matches were returned for "'+topic+'". '+summary+'. '+(unavailable.length?'Unavailable sources: '+unavailable.join(', ')+'.':'Reachable public indexes returned no matching destination.')+' This does not prove the accounts or communities do not exist. Try a shorter topic or remove the location filter.'}
+  else{$('searchMsg').textContent='No indexed public matches were returned for “'+keyword+'”. '+summary+'. Try a shorter topic or remove the location filter.'}
  }catch(e){$('searchMsg').textContent='Search failed: '+e.message}
 }
 function resultDestination(r){var url=r.platform==='facebook'&&r.type==='group'?canonicalFacebookGroupUrl({platform:r.platform,type:r.type,url:r.url}):r.url;return {url:url,destination:state.destinations.find(function(d){return d.platform===r.platform&&d.type===r.type&&canonicalFacebookGroupUrl(d)===url})}}
