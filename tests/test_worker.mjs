@@ -61,6 +61,127 @@ test("Facebook post search returns public post text and author when exposed", as
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+
+test("Facebook post search falls back across Bing and DuckDuckGo when Purili has no posts", async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    calls.push(parsed.hostname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      return new Response(
+        '<rss version="2.0"><channel><item><title>Laptop for sale in Laptop Market</title><link>https://www.facebook.com/groups/laptop-market/posts/987654321/</link><description>Used laptop available, message seller.</description></item></channel></rss>',
+        { status: 200, headers: { "content-type": "application/rss+xml" } }
+      );
+    }
+    if (parsed.hostname === "html.duckduckgo.com") {
+      return new Response(
+        '<div class="result"><a class="result__a" href="https://www.facebook.com/groups/laptop-market/posts/123123123/">Laptop discussion</a><a class="result__snippet">Laptop wanted by buyer.</a></div>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (parsed.hostname === "www.facebook.com") {
+      return new Response('<html><head><meta property="og:description" content="Laptop available for sale."></head></html>', {
+        status: 200, headers: { "content-type": "text/html" }
+      });
+    }
+    if (parsed.hostname === "r.jina.ai") return new Response("No results found", { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) {
+      return new Response("blocked", { status: 503 });
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "laptop", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/laptop-market/",
+      target_name: "Laptop Market"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 2, JSON.stringify(body));
+    assert.ok(calls.includes("www.bing.com"), "Bing fallback should be queried");
+    assert.ok(calls.includes("html.duckduckgo.com"), "DuckDuckGo fallback should be queried");
+    assert.ok(body.search_sources.providers.some((provider) => provider.provider === "Bing" && provider.raw_results > 0));
+    assert.ok(body.search_sources.providers.some((provider) => provider.provider === "DuckDuckGo" && provider.raw_results > 0));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Facebook post search hydrates only a bounded number of pages and keeps indexed results", async () => {
+  let facebookFetches = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json(Array.from({ length: 24 }, (_, index) => ({
+        title: "Laptop discussion " + index,
+        url: "https://www.facebook.com/groups/laptop-market/posts/" + (1000 + index) + "/",
+        description: "Laptop discussion and sale number " + index
+      })));
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "www.facebook.com") {
+      facebookFetches++;
+      return new Response('<html><head><meta property="og:description" content="Laptop details exposed publicly."></head></html>', {
+        status: 200, headers: { "content-type": "text/html" }
+      });
+    }
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "laptop", mode: "posts", platform: "facebook", type: "group",
+      limit: "24", target_url: "https://www.facebook.com/groups/laptop-market/",
+      target_name: "Laptop Market"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 24);
+    assert.equal(body.candidate_count, 24);
+    assert.equal(body.metadata_fetched, 18);
+    assert.equal(facebookFetches, 18);
+    assert.match(body.results[23].post_text, /Laptop discussion and sale number 23/);
+    assert.match(body.results[23].content_status, /not fetched/i);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Facebook post search accepts page and personal-profile permalink formats but rejects unrelated identities", async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      calls.push(parsed.searchParams.get("q"));
+      return json([
+        { title: "Laptop from Jane", url: "https://www.facebook.com/jane.doe/posts/555555/", description: "Laptop available" },
+        { title: "Laptop from someone else", url: "https://www.facebook.com/other.person/posts/666666/", description: "Laptop available" }
+      ]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "laptop", mode: "posts", platform: "facebook", type: "people",
+      limit: "10", target_url: "https://www.facebook.com/jane.doe/",
+      target_name: "Jane Doe"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1);
+    assert.match(body.results[0].url, /jane\.doe\/posts\/555555/);
+    assert.ok(calls.some((query) => /Jane Doe/.test(query)));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook people discovery accepts indexed public personal profile URLs only", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
