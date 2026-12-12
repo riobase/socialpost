@@ -123,9 +123,9 @@
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
-<div class="field countfield"><label for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
+<div class="field countfield" id="searchCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
 <div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search selected platforms</button></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find a word in posts</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">Where to search (destination name/topic)</label><input id="postTargetTopic" placeholder="e.g. Iraqi laptop buy and sell groups"></div><div class="field countfield" id="postTargetCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Matching posts / destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find a word in posts</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">Where to search (destination name/topic)</label><input id="postTargetTopic" placeholder="e.g. Iraqi laptop buy and sell groups"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Matching posts / destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
 <div id="postSearchHelp" class="notice bluebox hidden">Post mode is a two-part search: choose Facebook Groups, Pages, or People above; enter the destination name/topic here; then enter the word to find in posts in the main search box. smpost first finds matching public destinations, then searches public web indexes for posts associated with each one. It does not need saved destinations. “100” means up to 100 indexed matches per destination—not a guaranteed scan of the latest 100 Facebook posts. Complete post text and writer names appear only when Facebook exposes them publicly.</div>
 <div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div><div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
 <div id="searchMsg" class="small muted" aria-live="polite"></div><div class="small muted">Result order: relevant destinations first; when a public follower, member, or subscriber count is available, higher counts rank first. Missing counts are never estimated. Select results manually to save them.</div><div id="searchResults" class="searchResults"></div><div class="line"></div><div class="sectiontitle compact"><h3>Your destinations</h3></div><div id="destList" class="list"></div></section>
@@ -323,6 +323,10 @@ function searchModeChanged(){
  $('searchCount').max=posts?'20':'300';
  if(posts&&Number($('searchCount').value)>20)$('searchCount').value='10';
 }
+function providerStatusText(source){
+ if(!source||!Array.isArray(source.providers)||!source.providers.length)return 'provider details unavailable';
+ return source.providers.map(function(p){var state=p.successful_calls?'available, '+Number(p.raw_results||0)+' raw result(s)':'unavailable';if(!p.successful_calls&&p.last_error)state+=' ('+p.last_error+')';return p.provider+': '+state}).join(', ');
+}
 async function discover(){
  var mode=$('searchMode').value,keyword=$('topic').value.trim(),location=$('searchLocation').value.trim();
  var limit=Number(mode==='posts'?$('postLimit').value:$('searchCount').value);
@@ -343,12 +347,12 @@ async function discover(){
     var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
     var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
     var data=await response.json();
-    if(!response.ok)throw Error(data.error||'Destination search failed');
-    return (data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})});
+    if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail));
+    return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null};
    }));
    var targets=[],targetSeen=new Set();
-   discoveryBatches.flat().forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}});
-   if(!targets.length){$('searchMsg').textContent='No public Facebook destinations were indexed for “'+targetTopic+'”. Try a broader destination name/topic, or switch “What to find” between Groups, Pages, and People.';return}
+   discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
+   if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+providerStatusText(batch.searchSources)}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
    $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
    var batches=await Promise.all(targets.slice(0,destLimit).map(async function(target){
     try{
@@ -356,13 +360,13 @@ async function discover(){
      var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
-     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),error:''};
+     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),searchSources:data.search_sources||null,error:''};
     }catch(error){return {target:target,results:[],error:error.message||'Post search failed'}}
    }));
    var seenPosts=new Set();
    searchResults=batches.flatMap(function(batch){return batch.results}).filter(function(r){var key=r.url;if(seenPosts.has(key))return false;seenPosts.add(key);return true});
    renderSearchResults();setConnection(true,'Search backend connected.');
-   var summary=batches.map(function(batch){return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' post(s)')}).join(' · ');
+   var summary=batches.map(function(batch){return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' post(s)')+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
    $('searchMsg').textContent=searchResults.length?'Found '+searchResults.length+' matching indexed public post(s). '+summary+'. Limit: up to '+limit+' per destination.':'Found '+targets.length+' destination(s), but no matching public posts were indexed. '+summary+'. This does not prove the destinations have no matching posts; Facebook may not expose their posts publicly.';
    return;
   }
