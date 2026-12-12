@@ -7,6 +7,7 @@ const MAX_CARD_CONTEXT_CHARS = 8000;
 const SEARCH_SCOPES = {
   "facebook:group": "site:facebook.com/groups",
   "facebook:page": "site:facebook.com -site:facebook.com/groups",
+  "facebook:people": "(site:facebook.com/people OR site:facebook.com/profile.php)",
   "instagram:profile": "site:instagram.com",
   "tiktok:profile": "site:tiktok.com",
   "telegram:group": "site:t.me",
@@ -350,8 +351,10 @@ function allowedDestinationUrl(value, platform, targetType) {
     parsed.search = "";
   }
   if (platform === "facebook" && targetType === "page" && /\/groups(?:\/|$)/i.test(parsed.pathname)) return "";
+  if (platform === "facebook" && targetType === "people" &&
+      !/^\/people\/[^/]+(?:\/[^/]+)?$/i.test(path) && path !== "/profile.php") return "";
   // Tracking parameters and trailing slashes must not create duplicate destinations.
-  if (platform !== "telegram") parsed.search = "";
+  if (platform !== "telegram" && !(platform === "facebook" && targetType === "people" && path === "/profile.php")) parsed.search = "";
   if (platform === "tiktok" || platform === "x" || platform === "linkedin" || platform === "pinterest") {
     parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
   }
@@ -1829,6 +1832,121 @@ export class ScheduleQueue {
 
 }
 
+
+function facebookPostUrlForTarget(value, target) {
+  let parsed;
+  try { parsed = new URL(unwrapSearchUrl(value)); } catch (_) { return ""; }
+  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  if (parsed.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return "";
+  const path = parsed.pathname;
+  const targetUrl = new URL(target.url);
+  if (target.type === "group") {
+    const group = targetUrl.pathname.match(/^\\/groups\\/([^/]+)/i);
+    const post = path.match(/^\\/groups\\/([^/]+)\\/(?:posts|permalink|photo|photos|videos)\\/([^/]+)/i);
+    if (!group || !post || post[1].toLowerCase() !== group[1].toLowerCase()) return "";
+  } else {
+    const isExplicitPost = /(?:^|\\/)(?:posts|permalink|photos|videos)\\/[^/]+\\/?$/i.test(path) ||
+      /^\\/(?:permalink|photo|story)\\.php$/i.test(path);
+    if (!isExplicitPost) return "";
+    const base = targetUrl.pathname.replace(/\\/+$/, "");
+    if (target.type === "page" && base && path.toLowerCase().indexOf(base.toLowerCase() + "/") !== 0 &&
+        !/^\\/(?:permalink|photo|story)\\.php$/i.test(path)) return "";
+    if (target.type === "people" && !/^\\/people\\//i.test(base) && base !== "/profile.php" &&
+        !/^\\/(?:permalink|photo|story)\\.php$/i.test(path)) return "";
+  }
+  if (/^\\/(?:login|checkpoint|privacy|help|watch)(?:\\/|$)/i.test(path)) return "";
+  parsed.hash = "";
+  return parsed.href;
+}
+
+function facebookPostMetadata(html) {
+  const source = String(html || "");
+  const meta = function (keys) {
+    for (const tagMatch of source.matchAll(/<meta\\b[^>]*>/gi)) {
+      const tag = tagMatch[0];
+      const key = String(getAttribute(tag, "property") || getAttribute(tag, "name") || "").toLowerCase();
+      if (keys.indexOf(key) < 0) continue;
+      const content = getAttribute(tag, "content");
+      if (content) return stripMarkup(content).slice(0, 12000);
+    }
+    return "";
+  };
+  let author = meta(["author", "article:author"]);
+  let body = meta(["og:description", "description", "twitter:description"]);
+  let publishedAt = meta(["article:published_time", "datepublished", "publish_date"]);
+  let title = meta(["og:title", "twitter:title"]);
+  const jsonLd = Array.from(source.matchAll(/<script\\b[^>]*type=["']application\\/ld\\+json["'][^>]*>([\\s\\S]*?)<\\/script>/gi)).slice(0, 4);
+  for (const match of jsonLd) {
+    try {
+      const parsed = JSON.parse(match[1]);
+      for (const item of (Array.isArray(parsed) ? parsed : [parsed])) {
+        if (!item || typeof item !== "object") continue;
+        if (!body && typeof item.articleBody === "string") body = stripMarkup(item.articleBody).slice(0, 12000);
+        const person = item.author;
+        if (!author && person) author = String(typeof person === "string" ? person : person.name || "").slice(0, 240);
+        if (!publishedAt && item.datePublished) publishedAt = String(item.datePublished).slice(0, 80);
+        if (!title && item.headline) title = String(item.headline).slice(0, 240);
+      }
+    } catch (_) {}
+  }
+  return { author_name: author, post_text: body, published_at: publishedAt, title: title };
+}
+
+async function discoverFacebookPosts(query, target, requestedLimit, env) {
+  let targetUrl;
+  try { targetUrl = new URL(target.url); } catch (_) { throw new Error("The selected Facebook destination URL is invalid."); }
+  const host = targetUrl.hostname.toLowerCase().replace(/^www\\./, "");
+  if (targetUrl.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) {
+    throw new Error("Only public Facebook destination URLs are supported.");
+  }
+  if (!["group", "page", "people"].includes(target.type)) throw new Error("Unsupported Facebook destination type.");
+  const slug = targetUrl.pathname.replace(/\\/+$/, "").split("/").filter(Boolean).pop() || "";
+  const scopedSearch = target.type === "group"
+    ? "site:facebook.com/groups/" + slug + "/posts " + JSON.stringify(query)
+    : "site:facebook.com " + JSON.stringify(String(target.name || slug)) + " posts " + JSON.stringify(query);
+  const attempts = [];
+  const candidates = await searchPublicWeb(
+    scopedSearch, Math.min(100, Math.max(20, requestedLimit * 3)),
+    "other", "other", query, attempts, false, env
+  );
+  const results = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    const postUrl = facebookPostUrlForTarget(item.url, target);
+    if (!postUrl || seen.has(postUrl)) continue;
+    if (!topicMatches(query, String(item.title || "") + " " + String(item.snippet || ""), "")) continue;
+    seen.add(postUrl);
+    let author = "";
+    let postText = String(item.snippet || "").slice(0, 1200);
+    let publishedAt = "";
+    let title = String(item.title || "Facebook public post").slice(0, 240);
+    let contentStatus = "Indexed search snippet only; Facebook did not expose the full post publicly.";
+    const html = await fetchPublicDirectoryHtml(postUrl);
+    if (html) {
+      const details = facebookPostMetadata(html);
+      author = details.author_name;
+      if (details.post_text) {
+        postText = details.post_text;
+        contentStatus = "Post text extracted from the publicly accessible Facebook page.";
+      }
+      if (details.published_at) publishedAt = details.published_at;
+      if (details.title) title = details.title;
+    }
+    results.push({
+      title: title, url: postUrl, snippet: postText, author_name: author,
+      post_text: postText, published_at: publishedAt, content_status: contentStatus
+    });
+    if (results.length >= requestedLimit) break;
+  }
+  return {
+    results: results, requested: requestedLimit, returned: results.length,
+    query: query, platform: "facebook", type: target.type, target_url: target.url,
+    source: "public web indexes and publicly accessible Facebook post pages",
+    search_sources: summarizeSearchSources(attempts),
+    note: "Public web indexes cannot guarantee a complete or chronological scan of the latest Facebook posts. Complete text and writer names are included only when a public page exposes them."
+  };
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
@@ -1925,6 +2043,28 @@ export default {
     if (!query) return responseJson({ error: "Enter a search topic." }, 400, origin);
     if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 300) {
       return responseJson({ error: "Result limit must be between 1 and 300." }, 400, origin);
+    }
+
+    if (url.searchParams.get("mode") === "posts") {
+      if (platform !== "facebook") return responseJson({ error: "Post search currently supports Facebook only." }, 400, origin);
+      if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+        return responseJson({ error: "Post result limit must be between 1 and 100." }, 400, origin);
+      }
+      const targetUrl = String(url.searchParams.get("target_url") || "").trim().slice(0, 1000);
+      const targetName = String(url.searchParams.get("target_name") || "").trim().slice(0, 240);
+      const target = { url: targetUrl, name: targetName, type: targetType };
+      if (!targetUrl || !["group", "page", "people"].includes(targetType)) {
+        return responseJson({ error: "A Facebook Group, Page, or public profile destination is required." }, 400, origin);
+      }
+      try {
+        const payload = await discoverFacebookPosts(query, target, requestedLimit, env);
+        return responseJson(payload, 200, origin);
+      } catch (error) {
+        return responseJson({
+          error: "Facebook post search could not complete.",
+          detail: String(error && error.message ? error.message : "Public post search failed").slice(0, 300)
+        }, 502, origin);
+      }
     }
 
     const scope = SEARCH_SCOPES[platform + ":" + targetType];
