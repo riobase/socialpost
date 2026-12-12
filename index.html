@@ -344,15 +344,21 @@ async function discover(){
    if(unsupported){$('searchMsg').textContent='Post search currently supports Facebook public Groups, Pages, and indexed personal profiles. Set the platform to Facebook and choose the destination type above.';return}
    $('searchMsg').textContent='Step 1/2: finding Facebook '+platformTypeLabel('facebook',platformSearches[0].type).toLowerCase()+' matching “'+targetTopic+'”…';
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
-    var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
-    var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
-    var data=await response.json();
-    if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:'')+(data.search_sources?' | '+providerStatusText(data.search_sources):''));
-    return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null};
+    try{
+     var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
+     var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
+     var data=await response.json();
+     if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
+     return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
+    }catch(error){return {row:row,results:[],searchSources:error.searchSources||null,error:error.message||'Destination search failed'}}
    }));
+   if(discoveryBatches.every(function(batch){return !!batch.error})){
+    $('searchMsg').textContent='Destination search failed for every selected type: '+discoveryBatches.map(function(batch){return platformTypeLabel(batch.row.platform,batch.row.type)+': '+batch.error}).join(' · ');
+    return;
+   }
    var targets=[],targetSeen=new Set();
    discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
-   if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+providerStatusText(batch.searchSources)}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
+   if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
    $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
    var batches=await Promise.all(targets.slice(0,destLimit).map(async function(target){
     try{
@@ -361,13 +367,21 @@ async function discover(){
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
      return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),searchSources:data.search_sources||null,error:''};
-    }catch(error){return {target:target,results:[],error:error.message||'Post search failed'}}
+    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.message||'Post search failed'}}
    }));
    var seenPosts=new Set();
    searchResults=batches.flatMap(function(batch){return batch.results}).filter(function(r){var key=r.url;if(seenPosts.has(key))return false;seenPosts.add(key);return true});
    renderSearchResults();setConnection(true,'Search backend connected.');
    var summary=batches.map(function(batch){return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' post(s)')+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
-   $('searchMsg').textContent=searchResults.length?'Found '+searchResults.length+' matching indexed public post(s). '+summary+'. Limit: up to '+limit+' per destination.':'Found '+targets.length+' destination(s), but no matching public posts were indexed. '+summary+'. This does not prove the destinations have no matching posts; Facebook may not expose their posts publicly.';
+   if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' matching indexed public post(s). '+summary+'. Limit: up to '+limit+' per destination.'}
+   else{
+    var sources=batches.map(function(batch){return batch.searchSources}).filter(Boolean);
+    var providersAvailable=sources.reduce(function(total,source){return total+Number(source.available_count||0)},0);
+    var providersFailed=sources.reduce(function(total,source){return total+Number(source.failed_count||0)},0);
+    var allTargetsFailed=batches.length>0&&batches.every(function(batch){return !!batch.error});
+    if(allTargetsFailed||(!providersAvailable&&providersFailed))$('searchMsg').textContent='Post search could not reach any public search provider for these destinations. '+summary+'. This is a search-service/provider failure, not a no-match result. Retry when the providers are reachable.';
+    else $('searchMsg').textContent='Found '+targets.length+' destination(s), but no matching public posts were returned by the available indexes. '+summary+'. This does not prove the destinations have no matching posts; Facebook may not expose their posts publicly.';
+   }
    return;
   }
   $('searchMsg').textContent='Searching '+platformSearches.length+' selected platform(s)…';
