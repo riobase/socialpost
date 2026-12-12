@@ -1836,25 +1836,25 @@ export class ScheduleQueue {
 function facebookPostUrlForTarget(value, target) {
   let parsed;
   try { parsed = new URL(unwrapSearchUrl(value)); } catch (_) { return ""; }
-  const host = parsed.hostname.toLowerCase().replace(/^www\\./, "");
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
   if (parsed.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return "";
   const path = parsed.pathname;
   const targetUrl = new URL(target.url);
   if (target.type === "group") {
-    const group = targetUrl.pathname.match(/^\\/groups\\/([^/]+)/i);
-    const post = path.match(/^\\/groups\\/([^/]+)\\/(?:posts|permalink|photo|photos|videos)\\/([^/]+)/i);
+    const group = targetUrl.pathname.match(/^\/groups\/([^/]+)/i);
+    const post = path.match(/^\/groups\/([^/]+)\/(?:posts|permalink|photo|photos|videos)\/([^/]+)/i);
     if (!group || !post || post[1].toLowerCase() !== group[1].toLowerCase()) return "";
   } else {
-    const isExplicitPost = /(?:^|\\/)(?:posts|permalink|photos|videos)\\/[^/]+\\/?$/i.test(path) ||
-      /^\\/(?:permalink|photo|story)\\.php$/i.test(path);
+    const isExplicitPost = /(?:^|\/)(?:posts|permalink|photos|videos)\/[^/]+\/?$/i.test(path) ||
+      /^\/(?:permalink|photo|story)\.php$/i.test(path);
     if (!isExplicitPost) return "";
-    const base = targetUrl.pathname.replace(/\\/+$/, "");
+    const base = targetUrl.pathname.replace(/\/+$/, "");
     if (target.type === "page" && base && path.toLowerCase().indexOf(base.toLowerCase() + "/") !== 0 &&
-        !/^\\/(?:permalink|photo|story)\\.php$/i.test(path)) return "";
-    if (target.type === "people" && !/^\\/people\\//i.test(base) && base !== "/profile.php" &&
-        !/^\\/(?:permalink|photo|story)\\.php$/i.test(path)) return "";
+        !/^\/(?:permalink|photo|story)\.php$/i.test(path)) return "";
+    if (target.type === "people" && !/^\/people\//i.test(base) && base !== "/profile.php" &&
+        !/^\/(?:permalink|photo|story)\.php$/i.test(path)) return "";
   }
-  if (/^\\/(?:login|checkpoint|privacy|help|watch)(?:\\/|$)/i.test(path)) return "";
+  if (/^\/(?:login|checkpoint|privacy|help|watch)(?:\/|$)/i.test(path)) return "";
   parsed.hash = "";
   return parsed.href;
 }
@@ -1862,7 +1862,7 @@ function facebookPostUrlForTarget(value, target) {
 function facebookPostMetadata(html) {
   const source = String(html || "");
   const meta = function (keys) {
-    for (const tagMatch of source.matchAll(/<meta\\b[^>]*>/gi)) {
+    for (const tagMatch of source.matchAll(/<meta\b[^>]*>/gi)) {
       const tag = tagMatch[0];
       const key = String(getAttribute(tag, "property") || getAttribute(tag, "name") || "").toLowerCase();
       if (keys.indexOf(key) < 0) continue;
@@ -1875,7 +1875,7 @@ function facebookPostMetadata(html) {
   let body = meta(["og:description", "description", "twitter:description"]);
   let publishedAt = meta(["article:published_time", "datepublished", "publish_date"]);
   let title = meta(["og:title", "twitter:title"]);
-  const jsonLd = Array.from(source.matchAll(/<script\\b[^>]*type=["']application\\/ld\\+json["'][^>]*>([\\s\\S]*?)<\\/script>/gi)).slice(0, 4);
+  const jsonLd = Array.from(source.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)).slice(0, 4);
   for (const match of jsonLd) {
     try {
       const parsed = JSON.parse(match[1]);
@@ -1895,12 +1895,12 @@ function facebookPostMetadata(html) {
 async function discoverFacebookPosts(query, target, requestedLimit, env) {
   let targetUrl;
   try { targetUrl = new URL(target.url); } catch (_) { throw new Error("The selected Facebook destination URL is invalid."); }
-  const host = targetUrl.hostname.toLowerCase().replace(/^www\\./, "");
+  const host = targetUrl.hostname.toLowerCase().replace(/^www\./, "");
   if (targetUrl.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) {
     throw new Error("Only public Facebook destination URLs are supported.");
   }
   if (!["group", "page", "people"].includes(target.type)) throw new Error("Unsupported Facebook destination type.");
-  const slug = targetUrl.pathname.replace(/\\/+$/, "").split("/").filter(Boolean).pop() || "";
+  const slug = targetUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean).pop() || "";
   const scopedSearch = target.type === "group"
     ? "site:facebook.com/groups/" + slug + "/posts " + JSON.stringify(query)
     : "site:facebook.com " + JSON.stringify(String(target.name || slug)) + " posts " + JSON.stringify(query);
