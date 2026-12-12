@@ -1849,10 +1849,14 @@ function facebookPostUrlForTarget(value, target) {
       /^\/(?:permalink|photo|story)\.php$/i.test(path);
     if (!isExplicitPost) return "";
     const base = targetUrl.pathname.replace(/\/+$/, "");
-    if (target.type === "page" && base && path.toLowerCase().indexOf(base.toLowerCase() + "/") !== 0 &&
-        !/^\/(?:permalink|photo|story)\.php$/i.test(path)) return "";
-    if (target.type === "people" && !/^\/people\//i.test(base) && base !== "/profile.php" &&
-        !/^\/(?:permalink|photo|story)\.php$/i.test(path)) return "";
+    const baseParts = base.split("/").filter(Boolean);
+    const identitySlug = baseParts.filter(function (part) { return part.toLowerCase() !== "pages" && !/^\d+$/.test(part); }).pop() || "";
+    const targetId = targetUrl.searchParams.get("id") || (baseParts.length && /^\d+$/.test(baseParts[baseParts.length - 1]) ? baseParts[baseParts.length - 1] : "");
+    const postParts = path.split("/").filter(Boolean);
+    const postIdentityMatch = identitySlug && postParts[0] && postParts[0].toLowerCase() === identitySlug.toLowerCase();
+    const basePathMatch = base && path.toLowerCase().indexOf(base.toLowerCase() + "/") === 0;
+    const queryIdentityMatch = targetId && (parsed.searchParams.get("id") === targetId || parsed.searchParams.get("owner_id") === targetId);
+    if ((target.type === "page" || target.type === "people") && !basePathMatch && !postIdentityMatch && !queryIdentityMatch) return "";
   }
   if (/^\/(?:login|checkpoint|privacy|help|watch)(?:\/|$)/i.test(path)) return "";
   parsed.hash = "";
@@ -1900,15 +1904,40 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     throw new Error("Only public Facebook destination URLs are supported.");
   }
   if (!["group", "page", "people"].includes(target.type)) throw new Error("Unsupported Facebook destination type.");
-  const slug = targetUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean).pop() || "";
-  const scopedSearch = target.type === "group"
-    ? "site:facebook.com/groups/" + slug + "/posts " + JSON.stringify(query)
-    : "site:facebook.com " + JSON.stringify(String(target.name || slug)) + " posts " + JSON.stringify(query);
+  const targetParts = targetUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  const slug = targetParts[targetParts.length - 1] || "";
+  const targetName = String(target.name || slug).replace(/["\\]/g, " ").trim();
+  const quotedKeyword = JSON.stringify(query);
+  const searchQueries = target.type === "group"
+    ? [
+        "site:facebook.com/groups/" + slug + "/posts " + quotedKeyword,
+        "site:facebook.com/groups/" + slug + " " + quotedKeyword
+      ]
+    : [
+        "site:facebook.com/" + slug + "/posts " + quotedKeyword,
+        "site:facebook.com " + JSON.stringify(targetName) + " " + quotedKeyword,
+        "site:facebook.com " + targetName + " public posts " + quotedKeyword
+      ];
   const attempts = [];
-  const candidates = await searchPublicWeb(
-    scopedSearch, Math.min(100, Math.max(20, requestedLimit * 3)),
-    "other", "other", query, attempts, false, env
-  );
+  const candidates = [];
+  const candidateSeen = new Set();
+  for (const scopedSearch of searchQueries) {
+    try {
+      const found = await searchPublicWeb(
+        scopedSearch, Math.min(100, Math.max(20, requestedLimit * 3)),
+        "other", "other", query, attempts, false, env
+      );
+      for (const item of found) {
+        const canonical = facebookPostUrlForTarget(item.url, target);
+        if (canonical && !candidateSeen.has(canonical)) {
+          candidateSeen.add(canonical);
+          candidates.push(Object.assign({}, item, { url: canonical }));
+        }
+      }
+    } catch (error) {
+      attempts.push({ provider: "Scoped Facebook post search", status: "error", result_count: 0, detail: String(error && error.message || error).slice(0, 160) });
+    }
+  }
   const results = [];
   const seen = new Set();
   for (const item of candidates) {
