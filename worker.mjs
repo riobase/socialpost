@@ -1842,25 +1842,124 @@ function facebookPostUrlForTarget(value, target) {
   const targetUrl = new URL(target.url);
   if (target.type === "group") {
     const group = targetUrl.pathname.match(/^\/groups\/([^/]+)/i);
-    const post = path.match(/^\/groups\/([^/]+)\/(?:posts|permalink|photo|photos|videos)\/([^/]+)/i);
+    const post = path.match(/^\/groups\/([^/]+)\/(?:posts|permalink|photo|photos|videos|reels)\/([^/]+)/i);
     if (!group || !post || post[1].toLowerCase() !== group[1].toLowerCase()) return "";
   } else {
-    const isExplicitPost = /(?:^|\/)(?:posts|permalink|photos|videos)\/[^/]+\/?$/i.test(path) ||
+    const isExplicitPost = /(?:^|\/)(?:posts|permalink|photos|videos|reels|story)\/[^/]+\/?$/i.test(path) ||
       /^\/(?:permalink|photo|story)\.php$/i.test(path);
     if (!isExplicitPost) return "";
     const base = targetUrl.pathname.replace(/\/+$/, "");
     const baseParts = base.split("/").filter(Boolean);
-    const identitySlug = baseParts.filter(function (part) { return part.toLowerCase() !== "pages" && !/^\d+$/.test(part); }).pop() || "";
-    const targetId = targetUrl.searchParams.get("id") || (baseParts.length && /^\d+$/.test(baseParts[baseParts.length - 1]) ? baseParts[baseParts.length - 1] : "");
+    const identitySlug = baseParts.filter(function (part) {
+      return !["pages", "people"].includes(part.toLowerCase()) && !/^\d+$/.test(part) && !/^(?:profile|profile\.php)$/i.test(part);
+    }).pop() || "";
+    const targetId = targetUrl.searchParams.get("id") ||
+      (baseParts.length && /^\d+$/.test(baseParts[baseParts.length - 1]) ? baseParts[baseParts.length - 1] : "");
     const postParts = path.split("/").filter(Boolean);
-    const postIdentityMatch = identitySlug && postParts[0] && postParts[0].toLowerCase() === identitySlug.toLowerCase();
-    const basePathMatch = base && path.toLowerCase().indexOf(base.toLowerCase() + "/") === 0;
-    const queryIdentityMatch = targetId && (parsed.searchParams.get("id") === targetId || parsed.searchParams.get("owner_id") === targetId);
-    if ((target.type === "page" || target.type === "people") && !basePathMatch && !postIdentityMatch && !queryIdentityMatch) return "";
+    const postIdentityMatch = !!(identitySlug && postParts[0] && postParts[0].toLowerCase() === identitySlug.toLowerCase());
+    const basePathMatch = !!(base && path.toLowerCase().indexOf(base.toLowerCase() + "/") === 0);
+    const queryIdentityMatch = !!(targetId &&
+      (parsed.searchParams.get("id") === targetId || parsed.searchParams.get("owner_id") === targetId));
+    if (!basePathMatch && !postIdentityMatch && !queryIdentityMatch) return "";
   }
   if (/^\/(?:login|checkpoint|privacy|help|watch)(?:\/|$)/i.test(path)) return "";
   parsed.hash = "";
   return parsed.href;
+}
+
+function postQueryMatches(query, title, snippet) {
+  const needle = String(query || "").trim().toLowerCase();
+  const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase();
+  if (needle && haystack.includes(needle)) return true;
+  const terms = topicTerms(query);
+  if (!terms.length) return true;
+  // Search-engine snippets are short and often omit part of a multiword
+  // query. Keep candidates that contain at least one meaningful query term;
+  // the provider query itself is already scoped to the requested keyword.
+  return terms.some(function (term) {
+    return haystack.includes(term) || (term.length >= 7 && haystack.includes(term.slice(0, 5)));
+  });
+}
+
+function facebookPostSearchQueries(query, target) {
+  const targetUrl = new URL(target.url);
+  const parts = targetUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  const numericId = targetUrl.searchParams.get("id") ||
+    (parts.length && /^\d+$/.test(parts[parts.length - 1]) ? parts[parts.length - 1] : "");
+  const name = String(target.name || "").replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
+  const quotedKeyword = JSON.stringify(String(query || "").trim());
+  if (target.type === "group") {
+    const group = targetUrl.pathname.match(/^\/groups\/([^/]+)/i);
+    if (!group) return [];
+    const groupId = group[1];
+    return [
+      "site:facebook.com/groups/" + groupId + "/posts " + quotedKeyword,
+      "site:facebook.com/groups/" + groupId + " " + String(query || "").trim()
+    ];
+  }
+  const identityParts = parts.filter(function (part) {
+    return !["pages", "people"].includes(part.toLowerCase()) && !/^\d+$/.test(part) && !/^(?:profile|profile\.php)$/i.test(part);
+  });
+  const slug = identityParts[identityParts.length - 1] || "";
+  const identity = name || slug || numericId || "Facebook";
+  const pathQuery = slug ? "site:facebook.com/" + slug : "site:facebook.com";
+  const identityQuery = numericId
+    ? "site:facebook.com " + JSON.stringify(numericId) + " " + String(query || "").trim()
+    : "site:facebook.com " + JSON.stringify(identity) + " " + String(query || "").trim();
+  return [
+    pathQuery + " " + String(query || "").trim() + " (posts OR permalink OR photos OR videos)",
+    identityQuery
+  ];
+}
+
+async function searchFacebookPostIndexes(query, attempts, env) {
+  const providers = [];
+  if (env && env.BRAVE_API_KEY) {
+    providers.push({
+      name: "Brave Search API",
+      run: async function () { return fetchBraveSearch(query, 20, env.BRAVE_API_KEY); }
+    });
+  }
+  providers.push(
+    { name: "Purili", run: async function () {
+      const payload = await fetchPuriliPage(query, 1);
+      return (payload.results || []).map(function (item) {
+        return { title: item.title, url: item.url, snippet: item.description || item.snippet || "" };
+      });
+    }},
+    { name: "Bing", run: function () { return fetchFallbackSearchPage("bing", query); } },
+    { name: "DuckDuckGo", run: function () { return fetchFallbackSearchPage("duckduckgo", query); } },
+    { name: "Google via Jina", run: function () { return fetchFallbackSearchPage("jina-google", query); } },
+    { name: "Brave via Jina", run: function () { return fetchFallbackSearchPage("jina-brave", query); } },
+    { name: "SearXNG", run: function () { return fetchFallbackSearchPage("searxng", query); } }
+  );
+
+  const batches = await Promise.all(providers.map(async function (provider) {
+    try {
+      const raw = await provider.run();
+      const results = (Array.isArray(raw) ? raw : []).map(function (item) {
+        return {
+          title: String(item && item.title || item && item.url || "").slice(0, 240),
+          url: String(item && item.url || "").trim(),
+          snippet: String(item && (item.snippet || item.description || item.content) || "").slice(0, 1200)
+        };
+      }).filter(function (item) { return !!item.url; });
+      attempts.push({
+        provider: provider.name, status: "ok", result_count: results.length,
+        samples: results.slice(0, 5).map(function (item) {
+          return { title: item.title, url: item.url, snippet: item.snippet.slice(0, 240) };
+        })
+      });
+      return results;
+    } catch (error) {
+      attempts.push({
+        provider: provider.name, status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "Search request failed").slice(0, 200)
+      });
+      return [];
+    }
+  }));
+  return batches.flat();
 }
 
 function facebookPostMetadata(html) {
@@ -1904,78 +2003,67 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     throw new Error("Only public Facebook destination URLs are supported.");
   }
   if (!["group", "page", "people"].includes(target.type)) throw new Error("Unsupported Facebook destination type.");
-  const targetParts = targetUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
-  const slug = targetParts[targetParts.length - 1] || "";
-  const targetName = String(target.name || slug).replace(/["\\]/g, " ").trim();
-  const quotedKeyword = JSON.stringify(query);
-  const searchQueries = target.type === "group"
-    ? [
-        "site:facebook.com/groups/" + slug + "/posts " + quotedKeyword,
-        "site:facebook.com/groups/" + slug + " " + quotedKeyword
-      ]
-    : [
-        "site:facebook.com/" + slug + "/posts " + quotedKeyword,
-        "site:facebook.com " + JSON.stringify(targetName) + " " + quotedKeyword,
-        "site:facebook.com " + targetName + " public posts " + quotedKeyword
-      ];
+  if (!allowedDestinationUrl(target.url, "facebook", target.type)) {
+    throw new Error("The selected URL is not a valid public Facebook Group, Page, or personal profile.");
+  }
+
+  const searchQueries = facebookPostSearchQueries(query, target);
   const attempts = [];
   const candidates = [];
   const candidateSeen = new Set();
   for (const scopedSearch of searchQueries) {
-    try {
-      const found = await searchPublicWeb(
-        scopedSearch, Math.min(100, Math.max(20, requestedLimit * 3)),
-        "other", "other", query, attempts, false, env
-      );
-      for (const item of found) {
-        const canonical = facebookPostUrlForTarget(item.url, target);
-        if (canonical && !candidateSeen.has(canonical)) {
-          candidateSeen.add(canonical);
-          candidates.push(Object.assign({}, item, { url: canonical }));
-        }
-      }
-    } catch (error) {
-      attempts.push({ provider: "Scoped Facebook post search", status: "error", result_count: 0, detail: String(error && error.message || error).slice(0, 160) });
+    const found = await searchFacebookPostIndexes(scopedSearch, attempts, env);
+    for (const item of found) {
+      const canonical = facebookPostUrlForTarget(item.url, target);
+      if (!canonical || candidateSeen.has(canonical)) continue;
+      if (!postQueryMatches(query, item.title, item.snippet)) continue;
+      candidateSeen.add(canonical);
+      candidates.push(Object.assign({}, item, { url: canonical }));
     }
   }
-  const results = [];
-  const seen = new Set();
-  for (const item of candidates) {
-    const postUrl = facebookPostUrlForTarget(item.url, target);
-    if (!postUrl || seen.has(postUrl)) continue;
-    if (!topicMatches(query, String(item.title || "") + " " + String(item.snippet || ""), "")) continue;
-    seen.add(postUrl);
-    let author = "";
-    let postText = String(item.snippet || "").slice(0, 1200);
-    let publishedAt = "";
-    let title = String(item.title || "Facebook public post").slice(0, 240);
-    let contentStatus = "Indexed search snippet only; Facebook did not expose the full post publicly.";
-    const html = await fetchPublicDirectoryHtml(postUrl);
-    if (html) {
-      const details = facebookPostMetadata(html);
-      author = details.author_name;
-      if (details.post_text) {
-        postText = details.post_text;
-        contentStatus = "Post text extracted from the publicly accessible Facebook page.";
-      }
-      if (details.published_at) publishedAt = details.published_at;
-      if (details.title) title = details.title;
+
+  // Hydrate only a bounded first batch. The old serial loop fetched every
+  // candidate page one-by-one (up to 100 sequential 7-second requests), which
+  // could exhaust the Worker's time/subrequest budget and prevent any JSON
+  // results from reaching the UI.
+  const metadataLimit = Math.min(18, requestedLimit, candidates.length);
+  const hydrated = await Promise.all(candidates.map(async function (item, index) {
+    let details = { author_name: "", post_text: "", published_at: "", title: "" };
+    if (index < metadataLimit) {
+      const html = await fetchPublicDirectoryHtml(item.url);
+      if (html) details = facebookPostMetadata(html);
     }
-    results.push({
-      title: title, url: postUrl, snippet: postText, author_name: author,
-      post_text: postText, published_at: publishedAt, content_status: contentStatus
-    });
-    if (results.length >= requestedLimit) break;
-  }
+    const snippet = String(item.snippet || "").slice(0, 1200);
+    const postText = details.post_text || snippet || "No post text was exposed by the public search index.";
+    const title = details.title || item.title || "Facebook public post";
+    return {
+      title: String(title).slice(0, 240),
+      url: item.url,
+      snippet: postText,
+      author_name: details.author_name || "",
+      post_text: postText,
+      published_at: details.published_at || "",
+      content_status: details.post_text
+        ? "Post text extracted from the publicly accessible Facebook page."
+        : index < metadataLimit
+          ? "Indexed search snippet only; the public Facebook page did not expose additional post metadata."
+          : "Indexed search snippet only; page details were not fetched in this search pass."
+    };
+  }));
+
+  const results = hydrated.slice(0, requestedLimit);
+  const searchSources = summarizeSearchSources(attempts);
   return {
     results: results, requested: requestedLimit, returned: results.length,
     query: query, platform: "facebook", type: target.type, target_url: target.url,
-    source: "public web indexes and publicly accessible Facebook post pages",
-    search_sources: summarizeSearchSources(attempts),
-    note: "Public web indexes cannot guarantee a complete or chronological scan of the latest Facebook posts. Complete text and writer names are included only when a public page exposes them."
+    source: "Brave (when configured), Purili, Bing, DuckDuckGo, Google/Brave via Jina, and SearXNG public indexes",
+    search_queries: searchQueries,
+    candidate_count: candidates.length,
+    metadata_fetched: metadataLimit,
+    search_sources: searchSources,
+    note: "Search checks multiple public indexes for matching posts. Public web indexes cannot guarantee a complete or chronological scan of the latest Facebook posts. Complete text and writer names are included only when a public page exposes them."
   };
 }
-
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
