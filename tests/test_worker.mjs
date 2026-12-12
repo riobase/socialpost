@@ -17,6 +17,76 @@ test("status reports Purili as the public search provider and preserves CORS", a
   assert.equal(b.search_provider, "Brave Search API (optional), Purili, Bing, Jina, SearXNG, Reddit");
 });
 
+
+test("Facebook post search returns public post text and author when exposed", async () => {
+  const requestedQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      requestedQueries.push(parsed.searchParams.get("q"));
+      return json([{
+        title: "Laptop discussion",
+        url: "https://www.facebook.com/groups/laptop-market/posts/123456789/",
+        description: "Laptop for sale and discussion."
+      }]);
+    }
+    if (parsed.hostname === "www.facebook.com") {
+      return new Response(
+        '<html><head><meta property="og:title" content="Laptop discussion"><meta property="og:description" content="Laptop for sale and discussion."><meta name="author" content="Example Writer"><meta property="article:published_time" content="2026-12-10T10:00:00Z"></head></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response("<rss version=\"2.0\"><channel></channel></rss>", { status: 200, headers: { "content-type": "application/rss+xml" } });
+    }
+    if (parsed.hostname === "r.jina.ai" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "search.jeremyh.xyz" || parsed.hostname === "shrt.win" ||
+        parsed.hostname === "searx.ononoki.org") return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "laptop", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/laptop-market/",
+      target_name: "Laptop Market"
+    });
+    const r = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const b = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(b));
+    assert.equal(b.returned, 1);
+    assert.equal(b.results[0].author_name, "Example Writer");
+    assert.match(b.results[0].post_text, /Laptop for sale/);
+    assert.match(b.results[0].content_status, /publicly accessible Facebook page/i);
+    assert.ok(requestedQueries.some((q) => /laptop/i.test(q || "")));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Facebook people discovery accepts indexed public personal profile URLs only", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([
+        { title: "Public Person", url: "https://www.facebook.com/people/public-person/10001234567890/", description: "Public profile" },
+        { title: "Group", url: "https://www.facebook.com/groups/public-person", description: "Public group" }
+      ]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response("<rss version=\"2.0\"><channel></channel></rss>", { status: 200, headers: { "content-type": "application/rss+xml" } });
+    }
+    if (parsed.hostname === "r.jina.ai" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "search.jeremyh.xyz" || parsed.hostname === "shrt.win" ||
+        parsed.hostname === "searx.ononoki.org") return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const r = await worker.fetch(new Request("https://worker.example/api/discover?q=public%20person&platform=facebook&type=people&limit=10", origin));
+    const b = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(b));
+    assert.equal(b.returned, 1);
+    assert.match(b.results[0].url, /facebook.com\/people\/public-person/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook group search uses Purili and filters unrelated URLs", async () => {
   const capturedQueries = [];
   globalThis.fetch = async (url) => {
