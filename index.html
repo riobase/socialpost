@@ -347,7 +347,7 @@ async function discover(){
     var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
     var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
     var data=await response.json();
-    if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail));
+    if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail)+(data.search_sources?' | '+providerStatusText(data.search_sources):''));
     return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null};
    }));
    var targets=[],targetSeen=new Set();
