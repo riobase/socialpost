@@ -1871,17 +1871,24 @@ function facebookPostUrlForTarget(value, target) {
 }
 
 function postQueryMatches(query, title, snippet) {
-  const needle = String(query || "").trim().toLowerCase();
-  const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase();
+  const needle = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase().replace(/\s+/g, " ");
   if (needle && haystack.includes(needle)) return true;
   const terms = topicTerms(query);
   if (!terms.length) return true;
-  // Search-engine snippets are short and often omit part of a multiword
-  // query. Keep candidates that contain at least one meaningful query term;
-  // the provider query itself is already scoped to the requested keyword.
-  return terms.some(function (term) {
+  // For multi-word searches, require every meaningful term unless the exact
+  // phrase is present. Matching only one word (e.g. "work" for "work permit")
+  // creates unrelated posts and makes result counts look misleading.
+  return terms.every(function (term) {
     return haystack.includes(term) || (term.length >= 7 && haystack.includes(term.slice(0, 5)));
   });
+}
+
+function isFacebookLoginWallText(value) {
+  const text = String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!text) return false;
+  return /log in to facebook to start sharing|log in or sign up for facebook|log into facebook|you must log in to continue|you’re not logged in|you are not logged in|see more on facebook|facebook helps you connect and share|connect with friends and the world around you|create an account or log into facebook/.test(text) ||
+    (/^(facebook|log in|log in to facebook|facebook - log in or sign up)[.!\s]*$/.test(text));
 }
 
 function facebookPostSearchQueries(query, target) {
@@ -1981,6 +1988,10 @@ function facebookPostMetadata(html) {
   let body = meta(["og:description", "description", "twitter:description"]);
   let publishedAt = meta(["article:published_time", "datepublished", "publish_date"]);
   let title = meta(["og:title", "twitter:title"]);
+  const loginWall = isFacebookLoginWallText(body) || isFacebookLoginWallText(title) ||
+    /\/login(?:\/|\?|$)|\/checkpoint(?:\/|\?|$)/i.test(source.slice(0, 5000));
+  if (isFacebookLoginWallText(body)) body = "";
+  if (isFacebookLoginWallText(title) || /^facebook\s*[-|:]?\s*(log in|login|sign up)/i.test(title)) title = "";
   const jsonLd = Array.from(source.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)).slice(0, 4);
   for (const match of jsonLd) {
     try {
@@ -1995,7 +2006,9 @@ function facebookPostMetadata(html) {
       }
     } catch (_) {}
   }
-  return { author_name: author, post_text: body, published_at: publishedAt, title: title };
+  if (isFacebookLoginWallText(body)) body = "";
+  if (isFacebookLoginWallText(author)) author = "";
+  return { author_name: author, post_text: body, published_at: publishedAt, title: title, login_wall: loginWall };
 }
 
 async function discoverFacebookPosts(query, target, requestedLimit, env) {
@@ -2036,9 +2049,10 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
       const html = await fetchPublicDirectoryHtml(item.url);
       if (html) details = facebookPostMetadata(html);
     }
-    const snippet = String(item.snippet || "").slice(0, 1200);
-    const postText = details.post_text || snippet || "No post text was exposed by the public search index.";
-    const title = details.title || item.title || "Facebook public post";
+    const rawSnippet = String(item.snippet || "").slice(0, 1200);
+    const snippet = isFacebookLoginWallText(rawSnippet) ? "" : rawSnippet;
+    const postText = details.post_text || snippet || "Post text is not publicly available in the indexed result.";
+    const title = details.title || (isFacebookLoginWallText(item.title) ? "" : item.title) || "Facebook public post";
     return {
       title: String(title).slice(0, 240),
       url: item.url,
@@ -2048,9 +2062,11 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
       published_at: details.published_at || "",
       content_status: details.post_text
         ? "Post text extracted from the publicly accessible Facebook page."
-        : index < metadataLimit
-          ? "Indexed search snippet only; the public Facebook page did not expose additional post metadata."
-          : "Indexed search snippet only; page details were not fetched in this search pass."
+        : details.login_wall
+          ? "Facebook returned a login page, not the post. Showing an indexed snippet only when available."
+          : index < metadataLimit
+            ? "Indexed search snippet only; the public Facebook page did not expose additional post metadata."
+            : "Indexed search snippet only; page details were not fetched in this search pass."
     };
   }));
 
