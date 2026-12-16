@@ -1845,8 +1845,15 @@ function facebookPostUrlForTarget(value, target) {
   const targetUrl = new URL(target.url);
   if (target.type === "group") {
     const group = targetUrl.pathname.match(/^\/groups\/([^/]+)/i);
+    if (!group) return "";
+    const groupId = group[1].toLowerCase();
     const post = path.match(/^\/groups\/([^/]+)\/(?:posts|permalink|photo|photos|videos|reels)\/([^/]+)/i);
-    if (!group || !post || post[1].toLowerCase() !== group[1].toLowerCase()) return "";
+    const legacyPermalink = /^\/(?:permalink|photo|story)\.php$/i.test(path) &&
+      !!(parsed.searchParams.get("story_fbid") || parsed.searchParams.get("fbid")) &&
+      [parsed.searchParams.get("id"), parsed.searchParams.get("owner_id")].some(function (id) {
+        return String(id || "").toLowerCase() === groupId;
+      });
+    if (!legacyPermalink && (!post || post[1].toLowerCase() !== groupId)) return "";
   } else {
     const isExplicitPost = /(?:^|\/)(?:posts|permalink|photos|videos|reels|story)\/[^/]+\/?$/i.test(path) ||
       /^\/(?:permalink|photo|story)\.php$/i.test(path);
@@ -1904,7 +1911,8 @@ function facebookPostSearchQueries(query, target) {
     const groupId = group[1];
     return [
       "site:facebook.com/groups/" + groupId + "/posts " + quotedKeyword,
-      "site:facebook.com/groups/" + groupId + " " + String(query || "").trim()
+      "site:facebook.com/groups/" + groupId + " " + String(query || "").trim(),
+      "site:facebook.com/permalink.php " + JSON.stringify(groupId) + " " + quotedKeyword
     ];
   }
   const identityParts = parts.filter(function (part) {
@@ -2027,12 +2035,19 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
   const attempts = [];
   const candidates = [];
   const candidateSeen = new Set();
-  for (const scopedSearch of searchQueries) {
-    const found = await searchFacebookPostIndexes(scopedSearch, attempts, env);
+  const diagnostics = { raw_index_results: 0, facebook_post_urls: 0, wrong_destination_or_not_post: 0, phrase_mismatch: 0, duplicate_urls: 0 };
+  // Run target-specific query variants together instead of serial provider sweeps.
+  const queryBatches = await Promise.all(searchQueries.map(function (scopedSearch) {
+    return searchFacebookPostIndexes(scopedSearch, attempts, env);
+  }));
+  for (const found of queryBatches) {
     for (const item of found) {
+      diagnostics.raw_index_results++;
       const canonical = facebookPostUrlForTarget(item.url, target);
-      if (!canonical || candidateSeen.has(canonical)) continue;
-      if (!postQueryMatches(query, item.title, item.snippet)) continue;
+      if (!canonical) { diagnostics.wrong_destination_or_not_post++; continue; }
+      diagnostics.facebook_post_urls++;
+      if (candidateSeen.has(canonical)) { diagnostics.duplicate_urls++; continue; }
+      if (!postQueryMatches(query, item.title, item.snippet)) { diagnostics.phrase_mismatch++; continue; }
       candidateSeen.add(canonical);
       candidates.push(Object.assign({}, item, { url: canonical }));
     }
@@ -2079,6 +2094,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     search_queries: searchQueries,
     candidate_count: candidates.length,
     metadata_fetched: metadataLimit,
+    post_search_diagnostics: Object.assign(diagnostics, { accepted_posts: candidates.length }),
     search_sources: searchSources,
     note: "Search checks multiple public indexes for matching posts. Public web indexes cannot guarantee a complete or chronological scan of the latest Facebook posts. Complete text and writer names are included only when a public page exposes them."
   };
