@@ -365,7 +365,8 @@ async function discover(){
    discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
    if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
    $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
-   var completedTargets=0;\n   var selectedTargets=targets.slice(0,destLimit);\n   var batches=await Promise.all(selectedTargets.map(async function(target){
+   var completedTargets=0;
+   var selectedTargets=targets.slice(0,destLimit);\n   var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
      var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),target_url:target.url,target_name:target.title||target.name||target.url});
      var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
