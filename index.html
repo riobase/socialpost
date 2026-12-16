@@ -327,6 +327,11 @@ function providerStatusText(source){
  if(!source||!Array.isArray(source.providers)||!source.providers.length)return 'provider details unavailable';
  return source.providers.map(function(p){var state=p.successful_calls?'available, '+Number(p.raw_results||0)+' raw result(s)':'unavailable';if(!p.successful_calls&&p.last_error)state+=' ('+p.last_error+')';return p.provider+': '+state}).join(', ');
 }
+function fetchSearchWithTimeout(url,options,timeoutMs){
+ var controller=new AbortController(),timer=setTimeout(function(){controller.abort()},timeoutMs||45000);
+ var requestOptions=Object.assign({},options||{},{signal:controller.signal});
+ return fetch(url,requestOptions).finally(function(){clearTimeout(timer)});
+}
 async function discover(){
  var mode=$('searchMode').value,keyword=$('topic').value.trim(),location=$('searchLocation').value.trim();
  var limit=Number(mode==='posts'?$('postLimit').value:$('searchCount').value);
@@ -346,7 +351,7 @@ async function discover(){
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
      var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
-     var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
+     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
      return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
@@ -360,20 +365,21 @@ async function discover(){
    discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
    if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
    $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
-   var batches=await Promise.all(targets.slice(0,destLimit).map(async function(target){
+   var completedTargets=0;\n   var selectedTargets=targets.slice(0,destLimit);\n   var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
      var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),target_url:target.url,target_name:target.title||target.name||target.url});
-     var response=await fetch(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'});
+     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
-     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),searchSources:data.search_sources||null,error:''};
-    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.message||'Post search failed'}}
+     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
+    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 45 seconds':(error.message||'Post search failed')}}
+    finally{completedTargets++;$('searchMsg').textContent='Step 2/2: checked '+completedTargets+' of '+selectedTargets.length+' destinations…';}
    }));
    var seenPosts=new Set();
    searchResults=batches.flatMap(function(batch){return batch.results}).filter(function(r){var key=r.url;if(seenPosts.has(key))return false;seenPosts.add(key);return true});
    renderSearchResults();setConnection(true,'Search backend connected.');
    var rawCandidates=batches.reduce(function(total,batch){return total+Number(batch.candidateCount||0)},0);
-   var summary=batches.map(function(batch){return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' accepted post(s)')+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
+   var summary=batches.map(function(batch){var d=batch.diagnostics;var counts=d?' [candidates '+d.accepted_posts+', Facebook post URLs '+d.facebook_post_urls+', rejected other URLs '+d.wrong_destination_or_not_post+', phrase mismatches '+d.phrase_mismatch+']':'';return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' accepted post(s)'+(batch.candidateCount?' from '+batch.candidateCount+' candidates':''))+counts+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
    if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' unique matching indexed public post(s) across '+batches.length+' destination(s). '+summary+'. Requested ceiling: '+limit+' per destination (not a guaranteed count).';}
    else{
     var sources=batches.map(function(batch){return batch.searchSources}).filter(Boolean);
@@ -381,7 +387,8 @@ async function discover(){
     var providersFailed=sources.reduce(function(total,source){return total+Number(source.failed_count||0)},0);
     var allTargetsFailed=batches.length>0&&batches.every(function(batch){return !!batch.error});
     if(allTargetsFailed||(!providersAvailable&&providersFailed))$('searchMsg').textContent='Post search could not reach any public search provider for these destinations. '+summary+'. This is a search-service/provider failure, not a no-match result. Retry when the providers are reachable.';
-    else $('searchMsg').textContent='Found '+targets.length+' destination(s), but no matching public posts were returned by the available indexes. '+summary+'. This does not prove the destinations have no matching posts; Facebook may not expose their posts publicly.';
+    else if(batches.some(function(batch){return batch.error})&&batches.every(function(batch){return !!batch.error||!batch.searchSources||Number(batch.searchSources.available_count||0)===0}))$('searchMsg').textContent='Post search failed or timed out for the destinations below. This is not a confirmed no-match result. '+summary;
+    else $('searchMsg').textContent='Checked '+batches.length+' destination(s); no matching public posts survived the filters. The diagnostic counts below show whether providers returned links, whether those links were Facebook posts from the selected destination, and whether they matched your phrase. '+summary+'. Facebook may not expose some posts publicly.';
    }
    return;
   }
