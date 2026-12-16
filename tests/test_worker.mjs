@@ -63,6 +63,65 @@ test("Facebook post search returns public post text and author when exposed", as
 
 
 
+test("Facebook login-wall metadata is never shown as the post body", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([{ title: "Work permit discussion", url: "https://www.facebook.com/groups/immigration-help/posts/445566/", description: "Work permit question from a group member." }]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "www.facebook.com") return new Response(
+      '<html><head><meta property="og:title" content="Log in or sign up to view"><meta property="og:description" content="Log in to Facebook to start sharing and connecting with your friends, family and people you know."></head></html>',
+      { status: 200, headers: { "content-type": "text/html" } }
+    );
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "work permit", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/immigration-help/",
+      target_name: "Immigration Help"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1);
+    assert.doesNotMatch(body.results[0].post_text, /log in to facebook to start sharing/i);
+    assert.match(body.results[0].post_text, /Work permit question/);
+    assert.match(body.results[0].content_status, /login page, not the post/i);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Facebook multiword post search rejects candidates matching only one query word", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([
+      { title: "Work opportunities", url: "https://www.facebook.com/groups/immigration-help/posts/111111/", description: "General work discussion." },
+      { title: "Work permit renewal", url: "https://www.facebook.com/groups/immigration-help/posts/222222/", description: "Questions about renewing a work permit." }
+    ]);
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "work permit", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/immigration-help/",
+      target_name: "Immigration Help"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1);
+    assert.match(body.results[0].url, /222222/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook post search falls back across Bing and DuckDuckGo when Purili has no posts", async () => {
   const calls = [];
   globalThis.fetch = async (url) => {
