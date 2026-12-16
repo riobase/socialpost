@@ -147,8 +147,8 @@ test("Facebook group search accepts legacy permalink.php URLs owned by the selec
     assert.equal(body.returned, 1, JSON.stringify(body));
     assert.match(body.results[0].url, /permalink\.php\?story_fbid=123456&id=167790126967676/);
     assert.deepEqual(body.post_search_diagnostics, {
-      raw_index_results: 1, facebook_post_urls: 1, wrong_destination_or_not_post: 0,
-      phrase_mismatch: 0, duplicate_urls: 0, accepted_posts: 1
+      raw_index_results: 3, facebook_post_urls: 3, wrong_destination_or_not_post: 0,
+      phrase_mismatch: 0, duplicate_urls: 2, accepted_posts: 1
     });
     assert.ok(body.search_queries.some((q) => /permalink\.php/.test(q)));
   } finally { globalThis.fetch = originalFetch; }
