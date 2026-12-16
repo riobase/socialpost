@@ -122,6 +122,38 @@ test("Facebook multiword post search rejects candidates matching only one query 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Facebook group search accepts legacy permalink.php URLs owned by the selected group", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([{ title: "Work permit question", url: "https://www.facebook.com/permalink.php?story_fbid=123456&id=167790126967676", description: "A member asks about a work permit." }]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    if (parsed.hostname === "www.facebook.com") return new Response('<html><head><meta property="og:description" content="Work permit question from a group member."></head></html>', { status: 200, headers: { "content-type": "text/html" } });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "work permit", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/167790126967676/",
+      target_name: "Nerdy Immigration Lawyers"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.match(body.results[0].url, /permalink\.php\?story_fbid=123456&id=167790126967676/);
+    assert.deepEqual(body.post_search_diagnostics, {
+      raw_index_results: 1, facebook_post_urls: 1, wrong_destination_or_not_post: 0,
+      phrase_mismatch: 0, duplicate_urls: 0, accepted_posts: 1
+    });
+    assert.ok(body.search_queries.some((q) => /permalink\.php/.test(q)));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook post search falls back across Bing and DuckDuckGo when Purili has no posts", async () => {
   const calls = [];
   globalThis.fetch = async (url) => {
