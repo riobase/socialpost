@@ -756,9 +756,9 @@ test("accepts site-scoped destination results across every supported platform", 
       if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
         requestedQueries.push(parsed.searchParams.get("q") || "");
         return json([{
-          title: "Public destination",
+          title: "Education public destination",
           url: destination,
-          description: "Members share resources and discuss local interests."
+          description: "Education resources and local learning communities."
         }]);
       }
       throw new Error("Unexpected URL " + url);
@@ -1497,6 +1497,61 @@ test("rejects Telegram trading-signal rooms from a general education groups sear
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+
+test("Arabic destination search matches Arabic forms and rejects unrelated teacher groups", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([
+        { title: "ارامل العراق - Facebook", url: "https://www.facebook.com/groups/iraq-widows/", description: "مجموعة للارامل في العراق" },
+        { title: "The Teachers community - Facebook", url: "https://www.facebook.com/groups/the-teachers-community/", description: "A group for teachers and educators." }
+      ]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.match(body.results[0].title, /ارامل العراق/);
+    assert.doesNotMatch(JSON.stringify(body.results), /Teachers community/i);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Arabic post search accepts the requested Arabic word and rejects unrelated posts", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([
+        { title: "فرصة عمل في العراق", url: "https://www.facebook.com/groups/iraq-widows/posts/111111/", description: "إعلان عن فرصة عمل مناسبة للنساء." },
+        { title: "The Teachers community | Math quiz", url: "https://www.facebook.com/groups/iraq-widows/posts/222222/", description: "I have six eggs. I broke two, fried two, and ate two." },
+        { title: "Teaching tips", url: "https://www.facebook.com/groups/iraq-widows/posts/333333/", description: "Teachers share classroom resources and lessons." }
+      ]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "www.facebook.com") return new Response("blocked", { status: 503 });
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "عمل", mode: "posts", platform: "facebook", type: "group", limit: "60",
+      target_url: "https://www.facebook.com/groups/iraq-widows/", target_name: "ارامل العراق"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.match(body.results[0].post_text, /فرصة عمل/);
+    assert.doesNotMatch(JSON.stringify(body.results), /Teachers community|Math quiz|Teaching tips/i);
+    assert.equal(body.candidate_count, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
 
 function fakeScheduleStorage() {
   const values = new Map();
