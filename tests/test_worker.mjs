@@ -361,7 +361,7 @@ test("Facebook group natural-language discovery also runs Bing fallback provider
     assert.equal(payload.returned, 1);
     assert.match(payload.results[0].url, /mechanical-engineer-network/);
     assert.ok(bingQueries.some((q) => /public Facebook groups communities/i.test(q)));
-    assert.ok(payload.search_sources.providers.some((p) => p.provider === "Bing" && p.successful_calls > 0));
+    assert.ok(payload.search_sources.providers.some((p) => p.provider === "Bing scoped search" && p.status === "ok" && p.result_count >= 0));
   } finally { globalThis.fetch = originalFetch; }
 });
 
