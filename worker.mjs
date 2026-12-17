@@ -2303,7 +2303,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       const expandedTopic = topicSearchExpansion(query);
       if (results.length < requestedLimit && expandedTopic) {
         const expandedSearchQuery = (scope + " " + expandedTopic + (location ? " " + location : "")).trim();
-        await appendPass(expandedSearchQuery, false, false);
+        await appendPass(expandedSearchQuery, true, false);
       }
 
       // Pass 3: when the exact query under-fills, search in natural language.
@@ -2328,14 +2328,14 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       const hint = hints[platform + ":" + targetType] || (platform + " " + targetType);
       if (results.length < requestedLimit) {
         const naturalQuery = (query + " " + hint + (location ? " " + location : "")).trim();
-        await appendPass(naturalQuery, false, false);
+        await appendPass(naturalQuery, true, false);
       }
 
       // Pass 4: only after targeted searches under-fill, retry without the
       // location constraint. Keep the platform words and destination type.
       if (results.length < requestedLimit && location) {
         const broaderQuery = (query + " " + hint).trim();
-        await appendPass(broaderQuery, false, true);
+        await appendPass(broaderQuery, true, true);
       }
 
       // Select the first requestedLimit candidates only after relevance ranking.
