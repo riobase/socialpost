@@ -111,7 +111,7 @@ test("Facebook multiword post search rejects candidates matching only one query 
   try {
     const params = new URLSearchParams({
       q: "work permit", mode: "posts", platform: "facebook", type: "group",
-      limit: "10", target_url: "https://www.facebook.com/groups/immigration-help/",
+      limit: "10", match_percent: "100", target_url: "https://www.facebook.com/groups/immigration-help/",
       target_name: "Immigration Help"
     });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
@@ -119,6 +119,41 @@ test("Facebook multiword post search rejects candidates matching only one query 
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.returned, 1);
     assert.match(body.results[0].url, /222222/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Arabic work synonyms match the query and 20 percent word coverage is applied", async () => {
+  const seenQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      seenQueries.push(parsed.searchParams.get("q") || "");
+      return json([
+        { title: "فرصة شغل متاحة", url: "https://www.facebook.com/groups/iraq-work/posts/123456/", description: "مطلوب موظفين للعمل في شركة عراقية." },
+        { title: "مباراة كرة قدم", url: "https://www.facebook.com/groups/iraq-work/posts/654321/", description: "نتائج مباراة اليوم." }
+      ]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "www.facebook.com") return new Response('<html></html>', { status: 200, headers: { "content-type": "text/html" } });
+    if (parsed.hostname === "r.jina.ai") return new Response("No results", { status: 200 });
+    if (parsed.hostname === "html.duckduckgo.com") return new Response('<html></html>', { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "عمل فرصة بغداد شركة موظفين", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", match_percent: "20", target_url: "https://www.facebook.com/groups/iraq-work/",
+      target_name: "Iraq Work"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.post_search_diagnostics.match_percent, 20);
+    assert.equal(body.post_search_diagnostics.minimum_word_matches, 1);
+    assert.equal(body.returned, 1);
+    assert.match(body.results[0].url, /123456/);
+    assert.ok(seenQueries.some((q) => /وظيفة|شغل/.test(q)));
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -148,8 +183,8 @@ test("Facebook group search accepts legacy permalink.php URLs owned by the selec
     assert.match(body.results[0].url, /permalink\.php\?story_fbid=123456&id=167790126967676/);
     assert.deepEqual(body.post_search_diagnostics, {
       raw_index_results: 3, facebook_post_urls: 3, wrong_destination_or_not_post: 0,
-      phrase_mismatch: 0, duplicate_urls: 2, indexed_candidates: 1,
-      accepted_posts: 1, hydrated_phrase_mismatch: 0
+      phrase_mismatch: 0, duplicate_urls: 2, match_percent: 20, minimum_word_matches: 1,
+      indexed_candidates: 1, accepted_posts: 1, hydrated_phrase_mismatch: 0
     });
     assert.ok(body.search_queries.some((q) => /permalink\.php/.test(q)));
   } finally { globalThis.fetch = originalFetch; }
