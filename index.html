@@ -115,20 +115,52 @@
 .onepage .sectionIntro{font-size:12px;color:var(--muted);margin:-3px 0 10px}
 @media(max-width:620px){.onepage .scheduleTimes{grid-template-columns:1fr 1fr}.onepage .automationActions button{flex:1}}
 
+
+/* Three clear workflow categories */
+.onepage .workflowCard{padding:17px;margin-bottom:12px}
+.onepage .workflowHeading{display:flex;align-items:center;gap:12px;margin:0 0 13px}
+.onepage .workflowHeading h2{font-size:18px;margin:0}
+.onepage .workflowHeading p{font-size:12px;line-height:1.45;margin:3px 0 0;color:#536176}
+.onepage .workflowNumber{display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;width:34px;height:34px;border-radius:11px;font-size:15px;font-weight:850}
+.onepage .platformStepCard{background:#edf4ff;border-color:#c6d9fa}
+.onepage .platformNumber{background:#cfe1ff;color:#1f55a5}
+.onepage .searchStepCard{background:#fff5e6;border-color:#efd9b3}
+.onepage .searchNumber{background:#ffe1ad;color:#8a4b08}
+.onepage .postingStep{background:#eaf7ee;border:1px solid #c6e5d0;border-radius:16px;padding:15px;margin:0 0 12px}
+.onepage .postingHeading{padding:2px 3px 12px;margin:0}
+.onepage .postingNumber{background:#ccebd6;color:#17643c}
+.onepage .postingStep>.card{background:#fff;border-color:#d4e6d9;margin:0 0 10px;box-shadow:0 5px 16px #163b2510}
+.onepage .postingStep>.card:last-child{margin-bottom:0}
+.onepage .postingStep .sectiontitle{margin-bottom:10px}
+.onepage .platformStepCard .platformSearchRow{margin-top:6px}
+@media(max-width:620px){.onepage .workflowCard{padding:13px}.onepage .postingStep{padding:11px}.onepage .workflowHeading h2{font-size:16px}}
 </style></head>
 <body><main class="main onepage"><header class="top pagehead"><div><div class="eyebrow">SOCIAL PUBLISHING</div><h1>smpost</h1></div><div class="topTools"><button class="btn secondary smallbtn" onclick="backup()">Backup</button><label class="btn ghost smallbtn" for="import">Restore</label><input type="file" id="import" accept="application/json" hidden></div></header>
-<section class="card destinationCard"><div class="sectiontitle"><h2>Destinations</h2><span class="pill"><span id="destinationCount">0</span> saved</span></div>
+<section class="card workflowCard platformStepCard">
+<div class="workflowHeading"><span class="workflowNumber platformNumber">1</span><div><h2>Platform</h2><p>Choose the social platform and the kind of destination you want to find.</p></div></div>
 <div class="platformSearchList" id="platformSearchList"></div>
 <div class="actions platformSearchActions"><button type="button" class="btn secondary" onclick="addSearchPlatform()">＋ Add another platform</button></div>
+</section>
+
+<section class="card workflowCard searchStepCard">
+<div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2><p>Enter a topic, choose how to search, and set the result limit.</p></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
 <div class="field countfield" id="searchCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
-<div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search selected platforms</button></div></div>
+<div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search</button></div></div>
 <div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum matching posts per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
 <div id="postSearchHelp" class="notice bluebox hidden"><strong>How post search works (two steps)</strong><br>1. Choose Facebook and the destination type above (Groups, Pages or People). Enter the destination name/topic in the field marked “1. Which destinations?”.<br>2. Enter the words to look for inside posts in the main “Word or phrase” field above (for example, <strong>work permit</strong>).<br>3. smpost first discovers matching public destinations, then searches public web indexes for posts associated with each destination. A post must match the full phrase or all meaningful words.<br><br><strong>What the numbers mean:</strong> “Destinations to search” is the total number of destinations selected for the second step, across all selected destination types (maximum 20 in this version). “Maximum matching posts per destination” is a ceiling, not a promise; providers may return fewer. The search engines return indexed results, not a complete scan of every post or the latest 100 in date order. Raw provider results can include unrelated links; only accepted Facebook post links are counted. Facebook login screens are not post text. Full post text, dates and author names are shown only when publicly exposed.</div>
-<div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div><div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
-<div id="searchMsg" class="small muted" aria-live="polite"></div><div class="small muted">Result order: relevant destinations first; when a public follower, member, or subscriber count is available, higher counts rank first. Missing counts are never estimated. Select results manually to save them.</div><div id="searchResults" class="searchResults"></div><div class="line"></div><div class="sectiontitle compact"><h3>Your destinations</h3></div><div id="destList" class="list"></div></section>
+<div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div>
+<div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
+<div id="searchMsg" class="small muted" aria-live="polite"></div>
+<div class="small muted">Result order: relevant destinations first; when a public follower, member, or subscriber count is available, higher counts rank first. Missing counts are never estimated. Select results manually to save them.</div>
+<div id="searchResults" class="searchResults"></div>
+</section>
+
+<section class="postingStep">
+<div class="workflowHeading postingHeading"><span class="workflowNumber postingNumber">3</span><div><h2>Destination to post</h2><p>Select saved destinations, write your post, and choose when to publish it.</p></div></div>
+<section class="card destinationCard"><div class="sectiontitle"><h2>Your destinations</h2><span class="pill"><span id="destinationCount">0</span> saved</span></div><div id="destList" class="list"></div></section>
 <section class="card composerCard"><div class="sectiontitle"><h2>Create post</h2></div><div class="field"><label>Post text</label><textarea id="caption" maxlength="10000" placeholder="Write your post..."></textarea><div class="small muted" id="charCount">0 / 10,000</div></div><div class="field"><label>Photos and videos</label><input id="files" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,video/webm" multiple><div id="mediaPreview" class="media"></div></div></section>
 <section class="card scheduleCard">
 <div class="sectiontitle"><h2>Publishing schedule</h2><span class="pill">24-hour clock</span></div>
@@ -170,7 +202,9 @@
   </div>
 </div>
 </section>
-<section class="card queueCard"><div class="sectiontitle"><h2>Scheduled posts</h2><span class="pill"><span id="queueCount">0</span></span></div><div id="scheduleList" class="list"></div></section><footer class="foot">smpost</footer></main><script>
+<section class="card queueCard"><div class="sectiontitle"><h2>Scheduled posts</h2><span class="pill"><span id="queueCount">0</span></span></div><div id="scheduleList" class="list"></div></section>
+</section>
+</main><script>
 var KEY='smp_workspace_v1',DB='smp_media_v1',SEARCH_KEY='smp_search_api_v1',SCHEDULE_OWNER_KEY='smp_schedule_owner_v1',SEARCH_API=localStorage.getItem(SEARCH_KEY)||'https://smpost-search-api.mycamp.workers.dev',SCHEDULE_READY=false,PUBLISHING_ADAPTERS={},state={posts:[],destinations:[],labels:{}},mediaFiles=[],selectedDestinationIds=new Set(),searchResults=[];
 function $(id){return document.getElementById(id)}function uid(){return self.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)}function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function names(p){return {facebook:'Facebook',instagram:'Instagram',tiktok:'TikTok',telegram:'Telegram',x:'X',linkedin:'LinkedIn',youtube:'YouTube',pinterest:'Pinterest',other:'Other'}[p]||p}
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
