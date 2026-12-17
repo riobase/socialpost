@@ -1614,6 +1614,29 @@ test("exact scoped Bing results recover Arabic destinations with generic snippet
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts scoped Purili group links", async () => {
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    requests.push(parsed.hostname + parsed.pathname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json({ results: [{ title: "مجموعة أرامل العراق", url: "https://www.facebook.com/groups/iraq-widows/", description: "" }], hasNext: false });
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    throw new Error("Unexpected fallback request " + url);
+  };
+  try {
+    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10" });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.match(body.results[0].url, /iraq-widows/);
+    assert.ok(requests.every((item) => item === "puri.li/api/search" || item === "www.bing.com/"));
+    assert.ok(requests.length <= 4, requests.join(", "));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Arabic widow destination search expands spelling and plural variants in scoped Bing", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
