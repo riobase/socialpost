@@ -144,7 +144,7 @@
 
 <section class="card workflowCard searchStepCard">
 <div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum word match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Arabic work-related synonyms are included where recognized.</small></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
@@ -347,6 +347,7 @@ function platformTypeLabel(platform,type){var items=PLATFORM_TYPES[platform]||[]
 function searchModeChanged(){
  var posts=$('searchMode').value==='posts';
  $('postLimitWrap').classList.toggle('hidden',!posts);
+ $('postMatchPercentWrap').classList.toggle('hidden',!posts);
  $('postTargetTopicWrap').classList.toggle('hidden',!posts);
  $('topicLabel').textContent=posts?'2. Word or phrase to find inside posts':'Search topic';
  $('topic').placeholder=posts?'e.g. work permit':'e.g. education';
@@ -373,7 +374,8 @@ async function discover(){
  $('searchResults').innerHTML='';
  try{
   if(mode==='posts'){
-   var targetTopic=$('postTargetTopic').value.trim(),destLimit=Number($('searchCount').value);
+   var targetTopic=$('postTargetTopic').value.trim(),destLimit=Number($('searchCount').value),matchPercent=Number($('postMatchPercent').value);
+   if(!Number.isInteger(matchPercent)||matchPercent<1||matchPercent>100){$('searchMsg').textContent='Choose a minimum word match between 1 and 100 percent.';return}
    if(!targetTopic){$('searchMsg').textContent='Enter the name or topic of the Facebook destination(s) to search. For example: Iraqi laptop groups.';return}
    if(!Number.isInteger(destLimit)||destLimit<1||destLimit>20){$('searchMsg').textContent='Choose between 1 and 20 destinations to search.';return}
    var unsupported=platformSearches.some(function(row){return row.platform!=='facebook'||!['group','page','people'].includes(row.type)});
@@ -395,12 +397,12 @@ async function discover(){
    var targets=[],targetSeen=new Set();
    discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
    if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
-   $('searchMsg').textContent='Step 2/2: checking for “'+keyword+'” in public posts from '+targets.length+' matching destination(s)…';
+   $('searchMsg').textContent='Step 2/2: checking “'+keyword+'” in public posts from '+targets.length+' destination(s), with '+matchPercent+'% minimum word match…';
    var completedTargets=0;
    var selectedTargets=targets.slice(0,destLimit);
    var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
-     var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),target_url:target.url,target_name:target.title||target.name||target.url});
+     var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),match_percent:String(matchPercent),target_url:target.url,target_name:target.title||target.name||target.url});
      var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
