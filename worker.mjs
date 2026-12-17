@@ -1503,8 +1503,9 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (!sourceUrl || sourceSeen.has(sourceUrl)) continue;
       sourceSeen.add(sourceUrl);
       const directUrl = allowedDestinationUrl(sourceUrl, platform, targetType);
+      const scopedDirectoryMatch = isPlatformScopedQuery(query) && !!directUrl;
       if (directUrl && !directSeen.has(directUrl) &&
-          topicMatches(relevanceQuery, item.title || sourceUrl, item.description)) {
+          (scopedDirectoryMatch || topicMatches(relevanceQuery, item.title || sourceUrl, item.description))) {
         directSeen.add(directUrl);
         directResults.push({
           title: String(item.title || directUrl).slice(0, 240),
@@ -1556,6 +1557,14 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         detail: String(error && error.message ? error.message : "Bing scoped search failed").slice(0, 160)
       });
     }
+  }
+
+  // Facebook group discovery must stay within a small, predictable request
+  // budget. The scoped Purili/Bing queries already constrain the destination
+  // type; do not fan out to niche directories, SERP scrapers, Reddit, and
+  // directory hydration on every retry when those indexes return no groups.
+  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
+    return directResults.slice(0, limit);
   }
 
   if (allowFallback !== false && directResults.length < limit && platform !== "other" && isPlatformScopedQuery(query)) {
