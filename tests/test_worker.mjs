@@ -154,6 +154,29 @@ test("Facebook group search accepts legacy permalink.php URLs owned by the selec
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Facebook post search rejects an indexed hit when extracted public post text does not match", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([{ title: "Work opportunity", url: "https://www.facebook.com/groups/immigration-help/posts/777777/", description: "Work permit opportunity available." }]);
+    }
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (parsed.hostname === "www.facebook.com") return new Response('<html><head><meta property="og:description" content="A general classroom math quiz with no job information."></head></html>', { status: 200, headers: { "content-type": "text/html" } });
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({ q: "work permit", mode: "posts", platform: "facebook", type: "group", limit: "10",
+      target_url: "https://www.facebook.com/groups/immigration-help/", target_name: "Immigration Help" });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 0);
+    assert.equal(body.candidate_count, 1);
+    assert.equal(body.post_search_diagnostics.accepted_posts, 0);
+    assert.equal(body.post_search_diagnostics.hydrated_phrase_mismatch, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook post search falls back across Bing and DuckDuckGo when Purili has no posts", async () => {
   const calls = [];
   globalThis.fetch = async (url) => {
@@ -1521,6 +1544,37 @@ test("Arabic destination search matches Arabic forms and rejects unrelated teach
     assert.equal(body.returned, 1, JSON.stringify(body.results));
     assert.match(body.results[0].title, /ارامل العراق/);
     assert.doesNotMatch(JSON.stringify(body.results), /Teachers community/i);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("exact scoped Bing results recover Arabic destinations with generic snippets but broad teacher results stay filtered", async () => {
+  const bingQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      const q = parsed.searchParams.get("q") || "";
+      if (q.startsWith("site:")) return json([]);
+      return json([{ title: "The Teachers community - Facebook", url: "https://www.facebook.com/groups/the-teachers-community/", description: "A group for teachers and educators." }]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      const q = parsed.searchParams.get("q") || "";
+      bingQueries.push(q);
+      if (q.startsWith("site:facebook.com/groups")) {
+        return new Response('<rss version="2.0"><channel><item><title>Facebook public group</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>Open Facebook group</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+      }
+      return new Response('<rss version="2.0"><channel><item><title>The Teachers community - Facebook</title><link>https://www.facebook.com/groups/the-teachers-community/</link><description>A group for teachers and educators.</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    }
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10" });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.match(body.results[0].url, /iraq-widows/);
+    assert.doesNotMatch(JSON.stringify(body.results), /Teachers community/i);
+    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups")));
   } finally { globalThis.fetch = originalFetch; }
 });
 
