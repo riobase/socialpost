@@ -143,13 +143,32 @@ function arabicSearchKey(value) {
     .replace(/ا/g, "");
 }
 
+function arabicSearchVariants(value) {
+  const base = arabicSearchKey(value);
+  const variants = new Set([base]);
+  const prefixes = ["وال","بال","كال","فال","لل","ال","و","ف","ب","ك","ل"];
+  const suffixes = ["يات","ات","ون","ين","ان","هما","هم","هن","ها","ية","يه","ه","ة","ي"];
+  let current = String(value || "").normalize("NFKC").toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g,"ا").replace(/ى/g,"ي");
+  for (let pass = 0; pass < 3; pass++) {
+    const prefix = prefixes.find(function (item) { return current.startsWith(item) && current.length - item.length >= 3; });
+    if (prefix) current = current.slice(prefix.length);
+    const suffix = suffixes.find(function (item) { return current.endsWith(item) && current.length - item.length >= 3; });
+    if (suffix) current = current.slice(0, -suffix.length);
+    variants.add(arabicSearchKey(current));
+  }
+  return Array.from(variants).filter(function (item) { return item.length >= 2; });
+}
+
 function searchTermMatchesText(text, term) {
   const haystack = String(text || "").toLowerCase();
   if (/\p{Script=Arabic}/u.test(term)) {
-    const expected = arabicSearchKey(term);
-    if (expected.length < 2) return false;
+    const expected = new Set(arabicSearchVariants(term));
+    if (!expected.size) return false;
     const tokens = haystack.match(/[\p{Script=Arabic}\p{M}\p{N}]+/gu) || [];
-    return tokens.some(function (token) { return arabicSearchKey(token) === expected; });
+    return tokens.some(function (token) {
+      return arabicSearchVariants(token).some(function (variant) { return expected.has(variant); });
+    });
   }
   if (haystack.includes(term)) return true;
   if (term.length >= 7 && haystack.includes(term.slice(0, 5))) return true;
@@ -1364,7 +1383,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
   }
 }
 
-async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env) {
+async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env, trustScopedBingResults) {
   const relevanceQuery = topicQuery || query;
   const sourcePages = [];
   const sourceSeen = new Set();
@@ -1473,9 +1492,10 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of scopedBingResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+        const exactScopedIndexMatch = !!trustScopedBingResults && !!canonical;
+        if (canonical && (exactScopedIndexMatch || topicMatches(relevanceQuery, item.title, item.snippet)) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
-          directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600) });
+          directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
         } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
           const safeUrl = safePublicDirectoryUrl(sourceUrl);
           if (safeUrl && !sourceSeen.has(safeUrl)) {
@@ -2079,6 +2099,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
   // could exhaust the Worker's time/subrequest budget and prevent any JSON
   // results from reaching the UI.
   const metadataLimit = Math.min(18, requestedLimit, candidates.length);
+  let hydratedPhraseMismatches = 0;
   const hydrated = await Promise.all(candidates.map(async function (item, index) {
     let details = { author_name: "", post_text: "", published_at: "", title: "" };
     if (index < metadataLimit) {
@@ -2087,8 +2108,14 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     }
     const rawSnippet = String(item.snippet || "").slice(0, 1200);
     const snippet = isFacebookLoginWallText(rawSnippet) ? "" : rawSnippet;
-    const postText = details.post_text || snippet || "Post text is not publicly available in the indexed result.";
     const title = details.title || (isFacebookLoginWallText(item.title) ? "" : item.title) || "Facebook public post";
+    // When the public page exposes the post body, verify that body too. Do not display
+    // an unrelated page body just because an index snippet happened to contain the keyword.
+    if (details.post_text && !postQueryMatches(query, title, details.post_text)) {
+      hydratedPhraseMismatches++;
+      return null;
+    }
+    const postText = details.post_text || snippet || "Post text is not publicly available in the indexed result.";
     return {
       title: String(title).slice(0, 240),
       url: item.url,
@@ -2097,16 +2124,16 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
       post_text: postText,
       published_at: details.published_at || "",
       content_status: details.post_text
-        ? "Post text extracted from the publicly accessible Facebook page."
+        ? "Post text extracted from the publicly accessible Facebook page and matched your phrase."
         : details.login_wall
-          ? "Facebook returned a login page, not the post. Showing an indexed snippet only when available."
+          ? "Facebook returned a login page, not the post. Showing the matching indexed snippet only."
           : index < metadataLimit
-            ? "Indexed search snippet only; the public Facebook page did not expose additional post metadata."
-            : "Indexed search snippet only; page details were not fetched in this search pass."
+            ? "Matching indexed search snippet only; the public Facebook page did not expose additional post metadata."
+            : "Matching indexed search snippet only; page details were not fetched in this search pass."
     };
   }));
 
-  const results = hydrated.slice(0, requestedLimit);
+  const results = hydrated.filter(Boolean).slice(0, requestedLimit);
   const searchSources = summarizeSearchSources(attempts);
   return {
     results: results, requested: requestedLimit, returned: results.length,
@@ -2115,7 +2142,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     search_queries: searchQueries,
     candidate_count: candidates.length,
     metadata_fetched: metadataLimit,
-    post_search_diagnostics: Object.assign(diagnostics, { accepted_posts: candidates.length }),
+    post_search_diagnostics: Object.assign(diagnostics, { indexed_candidates: candidates.length, accepted_posts: results.length, hydrated_phrase_mismatch: hydratedPhraseMismatches }),
     search_sources: searchSources,
     note: "Search checks multiple public indexes for matching posts. Public web indexes cannot guarantee a complete or chronological scan of the latest Facebook posts. Complete text and writer names are included only when a public page exposes them."
   };
@@ -2282,7 +2309,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
           const safeUrl = allowedDestinationUrl(item.url, platform, targetType);
           if (!safeUrl || seen.has(safeUrl)) continue;
           // A valid social URL is not enough: the destination must also match the user's topic.
-          if (!topicMatches(query, item.title || item.url, item.snippet)) continue;
+          if (!item._exact_scoped_index_match && !topicMatches(query, item.title || item.url, item.snippet)) continue;
           if (platform === "telegram" && !telegramResultMatchesType(item, targetType, query)) continue;
           seen.add(safeUrl);
           results.push({
@@ -2301,11 +2328,11 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       const results = [];
       const seenResultUrls = new Set();
       let locationRelaxed = false;
-      const appendPass = async function (passQuery, allowFallback, isLocationRelaxed) {
+      const appendPass = async function (passQuery, allowFallback, isLocationRelaxed, trustScopedBingResults) {
         const cleanQuery = String(passQuery || "").trim();
         if (!cleanQuery) return 0;
         const raw = await searchPublicWeb(
-          cleanQuery, candidateLimit, platform, targetType, query, providerAttempts, allowFallback, env
+          cleanQuery, candidateLimit, platform, targetType, query, providerAttempts, allowFallback, env, !!trustScopedBingResults
         );
         const candidates = collect(raw);
         let added = 0;
@@ -2320,7 +2347,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       };
 
       // Pass 1: precise platform path + exact user topic.
-      await appendPass(searchQuery, true, false);
+      await appendPass(searchQuery, true, false, true);
 
       // Pass 2: semantic expansion for broad "education" searches.
       const expandedTopic = topicSearchExpansion(query);
@@ -2333,20 +2360,20 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Crucially this runs for 1-of-2 and 4-of-10 as well as 0 results; the
       // previous logic ran it only when results.length === 0.
       const hints = {
-        "facebook:group": "public Facebook groups communities educators teachers students join popular most members",
-        "facebook:page": "Facebook pages education organizations schools official",
-        "instagram:profile": "Instagram education accounts teachers educators creators to follow popular most followers",
-        "tiktok:profile": "TikTok education creators teachers tutors educators profiles popular most followers",
-        "telegram:group": "Telegram education study learning public groups popular most members",
-        "telegram:channel": "Telegram education learning study channels popular most subscribers",
-        "x:profile": "X Twitter education educators teacher profiles popular followers",
-        "x:community": "X Twitter education communities",
-        "linkedin:page": "LinkedIn education organizations schools company pages",
-        "linkedin:group": "LinkedIn education professional groups",
-        "linkedin:profile": "LinkedIn education teachers educators professionals profiles",
-        "youtube:channel": "YouTube education learning teaching channels subscribers",
-        "pinterest:profile": "Pinterest education teaching learning profiles",
-        "pinterest:board": "Pinterest education teaching learning boards"
+        "facebook:group": "public Facebook groups communities members",
+        "facebook:page": "Facebook public pages organizations",
+        "instagram:profile": "Instagram public profiles accounts creators",
+        "tiktok:profile": "TikTok public profiles creators",
+        "telegram:group": "Telegram public groups members",
+        "telegram:channel": "Telegram public channels subscribers",
+        "x:profile": "X Twitter public profiles",
+        "x:community": "X Twitter public communities",
+        "linkedin:page": "LinkedIn public company pages",
+        "linkedin:group": "LinkedIn public groups",
+        "linkedin:profile": "LinkedIn public profiles",
+        "youtube:channel": "YouTube public channels",
+        "pinterest:profile": "Pinterest public profiles",
+        "pinterest:board": "Pinterest public boards"
       };
       const hint = hints[platform + ":" + targetType] || (platform + " " + targetType);
       if (results.length < requestedLimit) {
