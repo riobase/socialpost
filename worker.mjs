@@ -104,8 +104,19 @@ function unwrapSearchUrl(value) {
 }
 
 function topicSearchExpansion(query) {
-  // Search the user's exact topic first, then broaden education searches only
-  // when the exact pass returns fewer destinations than requested.
+  // Search the user's exact Arabic spelling first, then try common spelling
+  // and singular/plural forms if the exact pass returns too few destinations.
+  const terms = topicTerms(query);
+  if (terms.length === 1 && /\p{Script=Arabic}/u.test(terms[0])) {
+    const targetVariants = new Set(arabicSearchVariants(terms[0]));
+    for (const group of ARABIC_TOPIC_EXPANSION_GROUPS) {
+      const groupVariants = new Set(group.flatMap(function (word) { return arabicSearchVariants(word); }));
+      if (Array.from(targetVariants).some(function (variant) { return groupVariants.has(variant); })) {
+        return "(" + group.map(function (word) { return JSON.stringify(word); }).join(" OR ") + ")";
+      }
+    }
+  }
+  // Preserve the existing education-specific expansion.
   if (!/\beducation\b/i.test(String(query || ""))) return "";
   return String(query).replace(/\beducation\b/i, "(education OR learn OR learning OR school OR schools OR teacher OR teaching OR tech OR technology)");
 }
@@ -162,6 +173,12 @@ function arabicSearchVariants(value) {
 
 const ARABIC_SYNONYM_GROUPS = [
   ["عمل", "اعمال", "أعمال", "شغل", "وظيفة", "وظائف", "مهنة", "مهن", "توظيف", "تشغيل", "دوام", "موظف", "موظفين", "عامل", "عمال", "عاملين"]
+];
+
+// These are spelling and grammatical variants of the same topic, not broad
+// semantic guesses. They help search indexes find groups named in plural form.
+const ARABIC_TOPIC_EXPANSION_GROUPS = [
+  ["ارملة", "أرملة", "ارمله", "أرمله", "ارامل", "أرامل"]
 ];
 
 function arabicSynonymGroupForTerm(term) {
@@ -2390,7 +2407,9 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       const expandedTopic = topicSearchExpansion(query);
       if (results.length < requestedLimit && expandedTopic) {
         const expandedSearchQuery = (scope + " " + expandedTopic + (location ? " " + location : "")).trim();
-        await appendPass(expandedSearchQuery, true, false);
+        // This is still a platform-scoped query; trust valid Facebook group
+        // URLs returned for the explicit spelling/plural alternatives.
+        await appendPass(expandedSearchQuery, true, false, true);
       }
 
       // Pass 3: when the exact query under-fills, search in natural language.
