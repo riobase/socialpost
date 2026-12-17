@@ -1622,7 +1622,7 @@ test("Arabic widow destination search expands spelling and plural variants in sc
     if (parsed.hostname === "www.bing.com") {
       const q = parsed.searchParams.get("q") || "";
       bingQueries.push(q);
-      if (q.startsWith("site:facebook.com/groups") && /\\bOR\\b/.test(q)) {
+      if (q.startsWith("site:facebook.com/groups") && /\bOR\b/.test(q)) {
         return new Response('<rss version="2.0"><channel><item><title>مجموعة أرامل العراق</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>مجموعة للأرامل في العراق</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
       }
       return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
