@@ -143,18 +143,16 @@
 </section>
 
 <section class="card workflowCard searchStepCard">
-<div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2><p>Enter a topic, choose how to search, and set the result limit.</p></div></div>
+<div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum matching posts per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
 <div class="field countfield" id="searchCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
 <div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search</button></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum matching posts per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
-<div id="postSearchHelp" class="notice bluebox hidden"><strong>How post search works (two steps)</strong><br>1. Choose Facebook and the destination type above (Groups, Pages or People). Enter the destination name/topic in the field marked “1. Which destinations?”.<br>2. Enter the words to look for inside posts in the main “Word or phrase” field above (for example, <strong>work permit</strong>).<br>3. smpost first discovers matching public destinations, then searches public web indexes for posts associated with each destination. A post must match the full phrase or all meaningful words.<br><br><strong>What the numbers mean:</strong> “Destinations to search” is the total number of destinations selected for the second step, across all selected destination types (maximum 20 in this version). “Maximum matching posts per destination” is a ceiling, not a promise; providers may return fewer. The search engines return indexed results, not a complete scan of every post or the latest 100 in date order. Raw provider results can include unrelated links; only accepted Facebook post links are counted. Facebook login screens are not post text. Full post text, dates and author names are shown only when publicly exposed.</div>
 <div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div>
 <div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
 <div id="searchMsg" class="small muted" aria-live="polite"></div>
-<div class="small muted">Result order: relevant destinations first; when a public follower, member, or subscriber count is available, higher counts rank first. Missing counts are never estimated. Select results manually to save them.</div>
 <div id="searchResults" class="searchResults"></div>
 </section>
 
@@ -350,7 +348,6 @@ function searchModeChanged(){
  var posts=$('searchMode').value==='posts';
  $('postLimitWrap').classList.toggle('hidden',!posts);
  $('postTargetTopicWrap').classList.toggle('hidden',!posts);
- $('postSearchHelp').classList.toggle('hidden',!posts);
  $('topicLabel').textContent=posts?'2. Word or phrase to find inside posts':'Search topic';
  $('topic').placeholder=posts?'e.g. work permit':'e.g. education';
  $('searchCountLabel').textContent=posts?'Maximum destinations to search (total)':'Maximum results per platform';
