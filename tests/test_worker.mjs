@@ -1620,7 +1620,7 @@ test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts
     const parsed = new URL(url);
     requests.push(parsed.hostname + parsed.pathname);
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
-      return json({ results: [{ title: "مجموعة أرامل العراق", url: "https://www.facebook.com/groups/iraq-widows/", description: "" }], hasNext: false });
+      return json([{ title: "مجموعة أرامل العراق", url: "https://www.facebook.com/groups/iraq-widows/", description: "" }]);
     }
     if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
     throw new Error("Unexpected fallback request " + url);
