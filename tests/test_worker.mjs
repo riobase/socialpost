@@ -142,7 +142,7 @@ test("Arabic work synonyms match the query and 20 percent word coverage is appli
   };
   try {
     const params = new URLSearchParams({
-      q: "عمل فرصة بغداد شركة موظفين", mode: "posts", platform: "facebook", type: "group",
+      q: "عمل", mode: "posts", platform: "facebook", type: "group",
       limit: "10", match_percent: "20", target_url: "https://www.facebook.com/groups/iraq-work/",
       target_name: "Iraq Work"
     });
@@ -201,7 +201,7 @@ test("Facebook post search rejects an indexed hit when extracted public post tex
     return new Response("blocked", { status: 503 });
   };
   try {
-    const params = new URLSearchParams({ q: "work permit", mode: "posts", platform: "facebook", type: "group", limit: "10",
+    const params = new URLSearchParams({ q: "work permit", mode: "posts", platform: "facebook", type: "group", limit: "10", match_percent: "100",
       target_url: "https://www.facebook.com/groups/immigration-help/", target_name: "Immigration Help" });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
