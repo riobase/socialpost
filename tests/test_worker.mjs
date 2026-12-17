@@ -327,6 +327,44 @@ test("Facebook group search uses Purili and filters unrelated URLs", async () =>
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Facebook group natural-language discovery also runs Bing fallback providers", async () => {
+  const bingQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      const q = parsed.searchParams.get("q") || "";
+      bingQueries.push(q);
+      if (/public Facebook groups communities/i.test(q)) {
+        return new Response('<rss version="2.0"><channel><item><title>Mechanical Engineer Network</title><link>https://www.facebook.com/groups/mechanical-engineer-network/</link><description>Public group for mechanical engineers.</description></item></channel></rss>', {
+          status: 200, headers: { "content-type": "application/rss+xml" }
+        });
+      }
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "html.duckduckgo.com" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "r.jina.ai" || parsed.hostname === "search.jeremyh.xyz" ||
+        parsed.hostname === "shrt.win" || parsed.hostname === "searx.ononoki.org" ||
+        parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com" ||
+        parsed.hostname === "www.facebook.com") return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected provider " + parsed.hostname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=mechanical%20engineer&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const payload = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.equal(payload.returned, 1);
+    assert.match(payload.results[0].url, /mechanical-engineer-network/);
+    assert.ok(bingQueries.some((q) => /public Facebook groups communities/i.test(q)));
+    assert.ok(payload.search_sources.providers.some((p) => p.provider === "Bing" && p.successful_calls > 0));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("search paginates through Purili when hasNext is true", async () => {
   const pages = [];
   globalThis.fetch = async (url) => {
