@@ -160,20 +160,49 @@ function arabicSearchVariants(value) {
   return Array.from(variants).filter(function (item) { return item.length >= 2; });
 }
 
+const ARABIC_SYNONYM_GROUPS = [
+  ["عمل", "اعمال", "أعمال", "شغل", "وظيفة", "وظائف", "مهنة", "مهن", "توظيف", "تشغيل", "دوام", "موظف", "موظفين", "عامل", "عمال", "عاملين"]
+];
+
+function arabicSynonymGroupForTerm(term) {
+  const termVariants = new Set(arabicSearchVariants(term));
+  for (const group of ARABIC_SYNONYM_GROUPS) {
+    const groupVariants = new Set(group.flatMap(function (word) { return arabicSearchVariants(word); }));
+    if (Array.from(termVariants).some(function (variant) { return groupVariants.has(variant); })) return group;
+  }
+  return [term];
+}
+
+function arabicMatchVariants(term) {
+  return new Set(arabicSynonymGroupForTerm(term).flatMap(function (word) {
+    return arabicSearchVariants(word);
+  }));
+}
+
 function searchTermMatchesText(text, term) {
   const haystack = String(text || "").toLowerCase();
   if (/\p{Script=Arabic}/u.test(term)) {
-    const expected = new Set(arabicSearchVariants(term));
+    const expected = arabicMatchVariants(term);
     if (!expected.size) return false;
     const tokens = haystack.match(/[\p{Script=Arabic}\p{M}\p{N}]+/gu) || [];
     return tokens.some(function (token) {
-      return arabicSearchVariants(token).some(function (variant) { return expected.has(variant); });
+      return Array.from(arabicMatchVariants(token)).some(function (variant) { return expected.has(variant); });
     });
   }
   if (haystack.includes(term)) return true;
   if (term.length >= 7 && haystack.includes(term.slice(0, 5))) return true;
   if (term === "education") return /educat|teacher|school|classroom|learn|academic|teach|\btech\b|technology|college|universit|student|faculty|professor|campus|tutor|lesson|coursework/i.test(haystack);
   return false;
+}
+
+function facebookPostSearchKeyword(query) {
+  const trimmed = String(query || "").trim();
+  const terms = topicTerms(trimmed);
+  if (terms.length === 1 && /\p{Script=Arabic}/u.test(terms[0])) {
+    const alternatives = arabicSynonymGroupForTerm(terms[0]);
+    if (alternatives.length > 1) return "(" + alternatives.map(function (word) { return JSON.stringify(word); }).join(" OR ") + ")";
+  }
+  return trimmed;
 }
 
 function isPlatformScopedQuery(query) {
@@ -1924,12 +1953,14 @@ function facebookPostUrlForTarget(value, target) {
   return parsed.href;
 }
 
-function postQueryMatches(query, title, snippet) {
+function postQueryMatches(query, title, snippet, matchPercent) {
   const terms = topicTerms(query);
   if (!terms.length) return false;
   const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase().replace(/\s+/g, " ");
-  // Every meaningful word must be present; an empty keyword list must never mean "match everything".
-  return terms.every(function (term) { return searchTermMatchesText(haystack, term); });
+  const percent = Number.isFinite(Number(matchPercent)) ? Math.max(1, Math.min(100, Number(matchPercent))) : 20;
+  const requiredMatches = Math.max(1, Math.ceil(terms.length * percent / 100));
+  const matchedTerms = terms.filter(function (term) { return searchTermMatchesText(haystack, term); }).length;
+  return matchedTerms >= requiredMatches;
 }
 
 function isFacebookLoginWallText(value) {
@@ -1946,14 +1977,15 @@ function facebookPostSearchQueries(query, target) {
     (parts.length && /^\d+$/.test(parts[parts.length - 1]) ? parts[parts.length - 1] : "");
   const name = String(target.name || "").replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
   const quotedKeyword = JSON.stringify(String(query || "").trim());
+  const broadKeyword = facebookPostSearchKeyword(query);
   if (target.type === "group") {
     const group = targetUrl.pathname.match(/^\/groups\/([^/]+)/i);
     if (!group) return [];
     const groupId = group[1];
     return [
       "site:facebook.com/groups/" + groupId + "/posts " + quotedKeyword,
-      "site:facebook.com/groups/" + groupId + " " + String(query || "").trim(),
-      "site:facebook.com/permalink.php " + JSON.stringify(groupId) + " " + quotedKeyword
+      "site:facebook.com/groups/" + groupId + " " + broadKeyword,
+      "site:facebook.com/permalink.php " + JSON.stringify(groupId) + " " + broadKeyword
     ];
   }
   const identityParts = parts.filter(function (part) {
@@ -1966,8 +1998,8 @@ function facebookPostSearchQueries(query, target) {
     ? "site:facebook.com " + JSON.stringify(numericId) + " " + String(query || "").trim()
     : "site:facebook.com " + JSON.stringify(identity) + " " + String(query || "").trim();
   return [
-    pathQuery + " " + String(query || "").trim() + " (posts OR permalink OR photos OR videos)",
-    identityQuery
+    pathQuery + " " + broadKeyword + " (posts OR permalink OR photos OR videos)",
+    identityQuery.replace(String(query || "").trim(), broadKeyword)
   ];
 }
 
@@ -2060,7 +2092,7 @@ function facebookPostMetadata(html) {
   return { author_name: author, post_text: body, published_at: publishedAt, title: title, login_wall: loginWall };
 }
 
-async function discoverFacebookPosts(query, target, requestedLimit, env) {
+async function discoverFacebookPosts(query, target, requestedLimit, matchPercent, env) {
   let targetUrl;
   try { targetUrl = new URL(target.url); } catch (_) { throw new Error("The selected Facebook destination URL is invalid."); }
   const host = targetUrl.hostname.toLowerCase().replace(/^www\./, "");
@@ -2076,7 +2108,8 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
   const attempts = [];
   const candidates = [];
   const candidateSeen = new Set();
-  const diagnostics = { raw_index_results: 0, facebook_post_urls: 0, wrong_destination_or_not_post: 0, phrase_mismatch: 0, duplicate_urls: 0 };
+  const requiredWordMatches = Math.max(1, Math.ceil(topicTerms(query).length * matchPercent / 100));
+  const diagnostics = { raw_index_results: 0, facebook_post_urls: 0, wrong_destination_or_not_post: 0, phrase_mismatch: 0, duplicate_urls: 0, match_percent: matchPercent, minimum_word_matches: requiredWordMatches };
   // Run target-specific query variants together instead of serial provider sweeps.
   const queryBatches = await Promise.all(searchQueries.map(function (scopedSearch) {
     return searchFacebookPostIndexes(scopedSearch, attempts, env);
@@ -2088,7 +2121,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
       if (!canonical) { diagnostics.wrong_destination_or_not_post++; continue; }
       diagnostics.facebook_post_urls++;
       if (candidateSeen.has(canonical)) { diagnostics.duplicate_urls++; continue; }
-      if (!postQueryMatches(query, item.title, item.snippet)) { diagnostics.phrase_mismatch++; continue; }
+      if (!postQueryMatches(query, item.title, item.snippet, matchPercent)) { diagnostics.phrase_mismatch++; continue; }
       candidateSeen.add(canonical);
       candidates.push(Object.assign({}, item, { url: canonical }));
     }
@@ -2111,7 +2144,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, env) {
     const title = details.title || (isFacebookLoginWallText(item.title) ? "" : item.title) || "Facebook public post";
     // When the public page exposes the post body, verify that body too. Do not display
     // an unrelated page body just because an index snippet happened to contain the keyword.
-    if (details.post_text && !postQueryMatches(query, title, details.post_text)) {
+    if (details.post_text && !postQueryMatches(query, title, details.post_text, matchPercent)) {
       hydratedPhraseMismatches++;
       return null;
     }
@@ -2253,11 +2286,15 @@ export default {
       const targetUrl = String(url.searchParams.get("target_url") || "").trim().slice(0, 1000);
       const targetName = String(url.searchParams.get("target_name") || "").trim().slice(0, 240);
       const target = { url: targetUrl, name: targetName, type: targetType };
+      const matchPercent = Number(url.searchParams.get("match_percent") || "20");
+      if (!Number.isInteger(matchPercent) || matchPercent < 1 || matchPercent > 100) {
+        return responseJson({ error: "Minimum word match must be between 1 and 100 percent." }, 400, origin);
+      }
       if (!targetUrl || !["group", "page", "people"].includes(targetType)) {
         return responseJson({ error: "A Facebook Group, Page, or public profile destination is required." }, 400, origin);
       }
       try {
-        const payload = await discoverFacebookPosts(query, target, requestedLimit, env);
+        const payload = await discoverFacebookPosts(query, target, requestedLimit, matchPercent, env);
         return responseJson(payload, 200, origin);
       } catch (error) {
         return responseJson({
