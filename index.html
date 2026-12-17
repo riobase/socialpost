@@ -144,7 +144,7 @@
 
 <section class="card workflowCard searchStepCard">
 <div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum matching posts per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
@@ -413,7 +413,7 @@ async function discover(){
    renderSearchResults();setConnection(true,'Search backend connected.');
    var rawCandidates=batches.reduce(function(total,batch){return total+Number(batch.candidateCount||0)},0);
    var summary=batches.map(function(batch){var d=batch.diagnostics;var counts=d?' [candidates '+d.accepted_posts+', Facebook post URLs '+d.facebook_post_urls+', rejected other URLs '+d.wrong_destination_or_not_post+', phrase mismatches '+d.phrase_mismatch+']':'';return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' accepted post(s)'+(batch.candidateCount?' from '+batch.candidateCount+' candidates':''))+counts+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
-   if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' unique matching indexed public post(s) across '+batches.length+' destination(s). '+summary+'. Requested ceiling: '+limit+' per destination (not a guaranteed count).';}
+   if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' matching indexed public post(s) in total across '+batches.length+' destination(s). Limit: up to '+limit+' per destination; public indexes may return fewer. '+summary+'.';}
    else{
     var sources=batches.map(function(batch){return batch.searchSources}).filter(Boolean);
     var providersAvailable=sources.reduce(function(total,source){return total+Number(source.available_count||0)},0);
