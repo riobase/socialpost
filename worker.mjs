@@ -116,13 +116,45 @@ function topicTerms(query) {
     "public","group","groups","page","pages","profile","profiles","account","accounts",
     "creator","creators","channel","channels","community","communities","influencer","influencers",
     "directory","directories","list","lists","join","links","follow","best","top","find",
-    "search","near","for","the","and","with","from","to","of","in","on","at","a","an"
+    "search","near","for","the","and","with","from","to","of","in","on","at","a","an","or",
+    "في","من","على","الى","إلى","عن","مع","هذا","هذه","ذلك","تلك","التي","الذي","هو","هي"
   ]);
-  return String(query || "")
+  return (String(query || "")
     .replace(/site:\S+/gi, " ")
+    .normalize("NFKC")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(function (word) { return word.length > 2 && !generic.has(word); });
+    .match(/[\p{L}\p{M}\p{N}]+/gu) || [])
+    .filter(function (word) {
+      const arabic = /\p{Script=Arabic}/u.test(word);
+      const length = Array.from(word.replace(/[\p{M}]/gu, "")).length;
+      return (arabic ? length >= 2 : length > 2) && !generic.has(word);
+    });
+}
+
+function arabicSearchKey(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/^ال/, "")
+    .replace(/(?:ة|ات|ون|ين|ان)$/g, "")
+    .replace(/ا/g, "");
+}
+
+function searchTermMatchesText(text, term) {
+  const haystack = String(text || "").toLowerCase();
+  if (/\p{Script=Arabic}/u.test(term)) {
+    const expected = arabicSearchKey(term);
+    if (expected.length < 2) return false;
+    const tokens = haystack.match(/[\p{Script=Arabic}\p{M}\p{N}]+/gu) || [];
+    return tokens.some(function (token) { return arabicSearchKey(token) === expected; });
+  }
+  if (haystack.includes(term)) return true;
+  if (term.length >= 7 && haystack.includes(term.slice(0, 5))) return true;
+  if (term === "education") return /educat|teacher|school|classroom|learn|academic|teach|\btech\b|technology|college|universit|student|faculty|professor|campus|tutor|lesson|coursework/i.test(haystack);
+  return false;
 }
 
 function isPlatformScopedQuery(query) {
@@ -134,20 +166,15 @@ function isPlatformScopedQuery(query) {
 
 function topicMatches(query, title, description) {
   const terms = topicTerms(query);
-  if (!terms.length) return true;
+  if (!terms.length) return false;
+  const phrase = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
   const titleText = String(title || "").toLowerCase();
   const descriptionText = String(description || "").toLowerCase();
-  const matchesTerm = function (text, term) {
-    if (text.includes(term)) return true;
-    // Stems and closely related terms keep topic matching useful across wording.
-    if (term.length >= 7 && text.includes(term.slice(0, 5))) return true;
-    if (term === "education") return /educat|teacher|school|classroom|learn|academic|teach|\btech\b|technology|college|universit|student|faculty|professor|campus|tutor|lesson|coursework/i.test(text);
-    return false;
-  };
-  const titleMatches = terms.filter(function (term) { return matchesTerm(titleText, term); }).length;
-  const descriptionMatches = terms.filter(function (term) { return matchesTerm(descriptionText, term); }).length;
-  const required = terms.length === 1 ? 1 : Math.min(2, Math.ceil(terms.length / 2));
-  return titleMatches >= required || titleMatches + descriptionMatches >= required;
+  if (phrase && (titleText + " " + descriptionText).includes(phrase)) return true;
+  const titleMatches = terms.filter(function (term) { return searchTermMatchesText(titleText, term); }).length;
+  const descriptionMatches = terms.filter(function (term) { return searchTermMatchesText(descriptionText, term); }).length;
+  // Every meaningful search word must appear in the destination title or its description.
+  return titleMatches === terms.length || titleMatches + descriptionMatches === terms.length;
 }
 
 // Relevance is a ranking signal, not a hard eligibility filter. Public search
@@ -1412,7 +1439,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       sourceSeen.add(sourceUrl);
       const directUrl = allowedDestinationUrl(sourceUrl, platform, targetType);
       if (directUrl && !directSeen.has(directUrl) &&
-          (!item.title && !item.description || isPlatformScopedQuery(query) || topicMatches(relevanceQuery, item.title, item.description))) {
+          topicMatches(relevanceQuery, item.title || sourceUrl, item.description)) {
         directSeen.add(directUrl);
         directResults.push({
           title: String(item.title || directUrl).slice(0, 240),
@@ -1878,17 +1905,11 @@ function facebookPostUrlForTarget(value, target) {
 }
 
 function postQueryMatches(query, title, snippet) {
-  const needle = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase().replace(/\s+/g, " ");
-  if (needle && haystack.includes(needle)) return true;
   const terms = topicTerms(query);
-  if (!terms.length) return true;
-  // For multi-word searches, require every meaningful term unless the exact
-  // phrase is present. Matching only one word (e.g. "work" for "work permit")
-  // creates unrelated posts and makes result counts look misleading.
-  return terms.every(function (term) {
-    return haystack.includes(term) || (term.length >= 7 && haystack.includes(term.slice(0, 5)));
-  });
+  if (!terms.length) return false;
+  const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase().replace(/\s+/g, " ");
+  // Every meaningful word must be present; an empty keyword list must never mean "match everything".
+  return terms.every(function (term) { return searchTermMatchesText(haystack, term); });
 }
 
 function isFacebookLoginWallText(value) {
@@ -2260,6 +2281,8 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         for (const item of rawResults) {
           const safeUrl = allowedDestinationUrl(item.url, platform, targetType);
           if (!safeUrl || seen.has(safeUrl)) continue;
+          // A valid social URL is not enough: the destination must also match the user's topic.
+          if (!topicMatches(query, item.title || item.url, item.snippet)) continue;
           if (platform === "telegram" && !telegramResultMatchesType(item, targetType, query)) continue;
           seen.add(safeUrl);
           results.push({
