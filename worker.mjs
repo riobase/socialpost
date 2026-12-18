@@ -1503,15 +1503,16 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (!sourceUrl || sourceSeen.has(sourceUrl)) continue;
       sourceSeen.add(sourceUrl);
       const directUrl = allowedDestinationUrl(sourceUrl, platform, targetType);
-      const scopedDirectoryMatch = isPlatformScopedQuery(query) && !/\bOR\b/i.test(query) && !!directUrl;
-      if (directUrl && !directSeen.has(directUrl) &&
-          (scopedDirectoryMatch || topicMatches(relevanceQuery, item.title || sourceUrl, item.description))) {
+      // Purili is an independent index but may return broad matches even
+      // for site-scoped searches. Require topic evidence in its own title or
+      // description; only Bing's exact scoped SERP receives the scoped trust.
+      const puriliTopicMatch = topicMatches(relevanceQuery, item.title || sourceUrl, item.description);
+      if (directUrl && !directSeen.has(directUrl) && puriliTopicMatch) {
         directSeen.add(directUrl);
         directResults.push({
           title: String(item.title || directUrl).slice(0, 240),
           url: directUrl,
           snippet: String(item.description || "").slice(0, 600),
-          _exact_scoped_index_match: scopedDirectoryMatch
         });
       } else if (!directUrl) {
         sourcePages.push({
