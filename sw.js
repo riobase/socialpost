@@ -1,4 +1,4 @@
-const CACHE = "socialmediaposts-static-v3";
+const CACHE = "socialmediaposts-static-v4";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
@@ -11,7 +11,12 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(fetch(request).then(response => {
+
+  // Bypass the browser's HTTP cache. The service-worker cache is already
+  // managed explicitly below; HTTP-cache hits can otherwise keep an old
+  // index.html running after a successful GitHub Pages deployment.
+  const freshRequest = new Request(request, { cache: "reload" });
+  event.respondWith(fetch(freshRequest).then(response => {
     if (response.ok) {
       const copy = response.clone();
       caches.open(CACHE).then(cache => cache.put(request, copy));
