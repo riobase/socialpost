@@ -1543,8 +1543,8 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of scopedBingResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        const exactScopedIndexMatch = !!trustScopedBingResults && !/\bOR\b/i.test(query) && !!canonical;
-        if (canonical && (exactScopedIndexMatch || topicMatches(relevanceQuery, item.title, item.snippet)) && !directSeen.has(canonical)) {
+        const exactScopedIndexMatch = false; // Site-scoped search filters can be ignored; require topic evidence in the result itself.
+        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
         } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
