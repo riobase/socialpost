@@ -1563,10 +1563,13 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of scopedBingResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        const exactScopedIndexMatch = !!trustScopedBingResults && platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query) && hasOnlyGenericSocialSearchMetadata(item.title, item.snippet);
-        // A scoped SERP can identify a relevant destination even when Facebook hides its
-        // group name and Bing exposes only generic login/index text. Trust only metadata
-        // that is entirely generic; meaningful off-topic titles/snippets remain filtered.
+        // Bing has already searched the exact site:facebook.com/groups + topic query.
+        // Facebook often hides group names and snippets from public indexes, so a
+        // second text-match filter discards valid scoped results (especially Arabic).
+        // Trust the platform-validated group URL from this exact scoped SERP; the
+        // user's topic remains in the upstream query and Bing's relevance ordering.
+        const exactScopedIndexMatch = !!trustScopedBingResults &&
+          platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query);
         if (canonical && (topicMatches(relevanceQuery, item.title, item.snippet) || exactScopedIndexMatch) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
