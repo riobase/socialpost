@@ -386,6 +386,49 @@ test("Facebook group search uses Purili and filters unrelated URLs", async () =>
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+test("mechanical Facebook group search retries with mechanical-engineering phrases", async () => {
+  const puriliQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li") {
+      const q = parsed.searchParams.get("q") || "";
+      puriliQueries.push(q);
+      if (/mechanical engineering/i.test(q)) {
+        return json([{
+          title: "Mechanical Engineering Iraq",
+          url: "https://www.facebook.com/groups/mechanical-engineering-iraq/",
+          description: "A public community for mechanical engineering in Iraq."
+        }]);
+      }
+      return json([]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "html.duckduckgo.com" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "r.jina.ai" || parsed.hostname === "search.jeremyh.xyz" ||
+        parsed.hostname === "shrt.win" || parsed.hostname === "searx.ononoki.org" ||
+        parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com" ||
+        parsed.hostname === "www.facebook.com") return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected provider " + parsed.hostname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=mechanical&location=Iraq&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const payload = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.equal(payload.returned, 1);
+    assert.match(payload.results[0].url, /mechanical-engineering-iraq/);
+    assert.ok(puriliQueries.some((q) => /mechanical OR "mechanical engineering" OR "mechanical engineer" OR mechanics/i.test(q)),
+      "Purili should receive the explicit mechanical-engineering expansion");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook group natural-language discovery also runs Bing fallback providers", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
