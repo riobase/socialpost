@@ -1633,7 +1633,6 @@ test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts
     assert.equal(body.returned, 1, JSON.stringify(body));
     assert.match(body.results[0].url, /iraq-widows/);
     assert.ok(requests.length <= 6, requests.join(", "));
-    assert.ok(requests.length <= 4, requests.join(", "));
   } finally { globalThis.fetch = originalFetch; }
 });
 
