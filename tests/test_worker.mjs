@@ -953,6 +953,40 @@ test("uses Bing's structured RSS feed for a platform-scoped destination search",
 
 
 
+test("ignores Bing generic RSS homepage feed and falls through to scoped HTML results", async () => {
+  let htmlFallbackRequested = false;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li") return json([]);
+    if (parsed.hostname === "www.bing.com" && parsed.searchParams.get("format") === "rss") {
+      return new Response(
+        '<rss version="2.0"><channel><item><title>Microsoft - Official Home Page</title><link>https://www.microsoft.com/en-us/</link><description>Microsoft home</description></item></channel></rss>',
+        { status: 200, headers: { "content-type": "application/rss+xml" } }
+      );
+    }
+    if (parsed.hostname === "www.bing.com" && !parsed.searchParams.has("format")) {
+      htmlFallbackRequested = true;
+      assert.match(parsed.searchParams.get("q") || "", /site:facebook\\.com\\/groups/i);
+      return new Response(
+        '<ol><li class="b_algo"><h2><a href="https://www.facebook.com/groups/iraq.engineers/">Iraq Engineers Community</a></h2><p>Public engineer community in Iraq</p></li></ol>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=engineer&location=iraq&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const payload = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.equal(htmlFallbackRequested, true);
+    assert.equal(payload.returned, 1);
+    assert.equal(payload.results[0].url, "https://www.facebook.com/groups/iraq.engineers/");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("requires topic evidence on a direct platform result, even for a site-scoped query", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
