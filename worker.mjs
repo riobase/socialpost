@@ -2506,6 +2506,13 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // directory, and social-site requests without improving group URL quality.
       const isArabicFacebookGroupQuery =
         platform === "facebook" && targetType === "group" && /[\u0600-\u06FF]/.test(query);
+      // Arabic Facebook-group searches with no user-supplied location often
+      // return generic global SERPs. A country-qualified pass is useful for
+      // Arabic community names and avoids silently assuming a city.
+      if (results.length < requestedLimit && isArabicFacebookGroupQuery && !location) {
+        const regionalQuery = (scope + " " + query + " العراق").trim();
+        await appendPass(regionalQuery, true, false, true);
+      }
       if (results.length < requestedLimit && !isArabicFacebookGroupQuery) {
         const naturalQuery = (query + " " + hint + (location ? " " + location : "")).trim();
         await appendPass(naturalQuery, true, false);
