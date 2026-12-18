@@ -1836,7 +1836,8 @@ test("Facebook group search uses one bounded keyless DuckDuckGo fallback when in
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.ok(body.returned >= 1, JSON.stringify(body));
     assert.ok(body.results.some(item => item.url === "https://www.facebook.com/groups/education-hub/"), JSON.stringify(body.results));
-    assert.equal(calls.filter(host => host === "html.duckduckgo.com").length, 1);
+    assert.ok(calls.filter(host => host === "html.duckduckgo.com").length <= 2,
+      "DuckDuckGo fallback must remain bounded across the exact and Arabic expansion passes");
     assert.ok(body.search_sources.providers.some(provider =>
       provider.provider === "DuckDuckGo" && provider.raw_results > 0
     ));
