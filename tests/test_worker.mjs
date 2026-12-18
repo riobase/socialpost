@@ -911,8 +911,8 @@ test("reports when Brave Search API secret is not configured", async () => {
     ));
     const payload = await response.json();
     const brave = payload.search_sources.providers.find(item => item.provider === "Brave Search API");
-    assert.equal(brave.successful_calls, 0);
-    assert.match(brave.last_error, /not configured/i);
+    assert.equal(brave, undefined, "an optional missing API key must not be reported as a provider outage");
+    assert.doesNotMatch(payload.source || "", /Brave Search API/i);
   } finally { globalThis.fetch = originalFetch; }
 });
 
