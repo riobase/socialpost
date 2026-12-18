@@ -1565,7 +1565,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // budget. The scoped Purili/Bing queries already constrain the destination
   // type; do not fan out to niche directories, SERP scrapers, Reddit, and
   // directory hydration on every retry when those indexes return no groups.
-  if (platform === "facebook" && targetType === "group") {
+  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
     return directResults.slice(0, limit);
   }
 
@@ -2446,14 +2446,16 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Facebook group discovery uses only the exact and explicit spelling
       // variant passes above. Natural-language retries trigger many scraper,
       // directory, and social-site requests without improving group URL quality.
-      if (results.length < requestedLimit && !(platform === "facebook" && targetType === "group")) {
+      const isArabicFacebookGroupQuery =
+        platform === "facebook" && targetType === "group" && /[\u0600-\u06FF]/.test(query);
+      if (results.length < requestedLimit && !isArabicFacebookGroupQuery) {
         const naturalQuery = (query + " " + hint + (location ? " " + location : "")).trim();
         await appendPass(naturalQuery, true, false);
       }
 
       // Pass 4: only after targeted searches under-fill, retry without the
       // location constraint. Keep the platform words and destination type.
-      if (results.length < requestedLimit && location && !(platform === "facebook" && targetType === "group")) {
+      if (results.length < requestedLimit && location && !isArabicFacebookGroupQuery) {
         const broaderQuery = (query + " " + hint).trim();
         await appendPass(broaderQuery, true, true);
       }
