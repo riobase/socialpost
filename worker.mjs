@@ -1306,8 +1306,6 @@ async function fetchFallbackSearchPage(provider, query) {
                 } catch (_) { return false; }
               })
             : rssResults;
-              })
-            : rssResults;
           if (scopedRssResults.length) return scopedRssResults;
         }
       } catch (_) {
