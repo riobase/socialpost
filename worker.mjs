@@ -2520,9 +2520,14 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
 
       // Pass 4: only after targeted searches under-fill, retry without the
       // location constraint. Keep the platform words and destination type.
-      if (results.length < requestedLimit && location && !isArabicFacebookGroupQuery) {
-        const broaderQuery = (query + " " + hint).trim();
-        await appendPass(broaderQuery, true, true);
+      if (results.length < requestedLimit && location) {
+        // Arabic Facebook group names often have little location metadata in public indexes.
+        // If a city-qualified query under-fills, retry the exact scoped phrase without
+        // the city instead of suppressing the location-relaxation pass.
+        const broaderQuery = isArabicFacebookGroupQuery
+          ? (scope + " " + query).trim()
+          : (query + " " + hint).trim();
+        await appendPass(broaderQuery, true, true, isArabicFacebookGroupQuery);
       }
 
       // Select the first requestedLimit candidates only after relevance ranking.
