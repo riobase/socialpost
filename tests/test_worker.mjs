@@ -14,7 +14,7 @@ test("status reports Purili as the public search provider and preserves CORS", a
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("access-control-allow-origin"), "https://riobase.github.io");
   assert.equal(b.search_configured, true);
-  assert.equal(b.search_provider, "Brave Search API (optional), Purili, Bing, Jina, SearXNG, Reddit");
+  assert.equal(b.search_provider, "Purili, Bing, DuckDuckGo and other public indexes; no API key required");
 });
 
 
@@ -1802,4 +1802,43 @@ test("due X jobs fail clearly without publishing credentials", async () => {
   const job = await storage.get("job:x-no-auth");
   assert.equal(job.status, "failed");
   assert.match(job.last_error, /X_ACCESS_TOKEN/);
+});
+
+
+test("Facebook group search uses one bounded keyless DuckDuckGo fallback when indexed providers return no groups", async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    calls.push(parsed.hostname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") {
+        return new Response('<rss version="2.0"><channel></channel></rss>', {
+          status: 200, headers: { "content-type": "application/rss+xml" }
+        });
+      }
+      return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") {
+      return new Response(
+        '<div class="result"><a class="result__a" href="https://www.facebook.com/groups/education-hub/">Education Hub Facebook Group</a><a class="result__snippet">Public education community for teachers and students.</a></div>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    throw new Error("Unexpected provider " + parsed.hostname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=education&platform=facebook&type=group&limit=5",
+      origin
+    ));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/education-hub/");
+    assert.equal(calls.filter(host => host === "html.duckduckgo.com").length, 1);
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "DuckDuckGo" && provider.raw_results > 0
+    ));
+  } finally { globalThis.fetch = originalFetch; }
 });
