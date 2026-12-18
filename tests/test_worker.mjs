@@ -1636,6 +1636,33 @@ test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Arabic Facebook group search retries without city constraint when location-qualified results are empty", async () => {
+  const bingQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      const q = parsed.searchParams.get("q") || "";
+      bingQueries.push(q);
+      if (q.startsWith("site:facebook.com/groups") && !/Najaf/i.test(q)) {
+        return new Response('<rss version="2.0"><channel><item><title>ارملة عراقية - Facebook</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>مجموعة عامة</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+      }
+      return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({ q: "ارملة", location: "Najaf, Iraq", platform: "facebook", type: "group", limit: "10" });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.match(body.results[0].url, /iraq-widows/);
+    assert.equal(body.location_relaxed, true);
+    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups") && !/Najaf/i.test(q)), bingQueries.join("\\n"));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Arabic widow destination search expands spelling and plural variants in scoped Bing", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
