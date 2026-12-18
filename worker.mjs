@@ -1708,13 +1708,13 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (directResults.length >= limit) return directResults.slice(0, limit);
     }
   }
-  // For Facebook Groups, stop after exact/scoped indexing plus at most one
-  // extracted directory page. Avoid the many scraper and social-site fallbacks
-  // that previously exhausted Cloudflare's per-invocation subrequest budget.
-  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
-    return directResults.slice(0, limit);
-  }
-  if (allowFallback !== false && directResults.length < limit) {
+  // Keep scoped Facebook-group searches bounded: after Purili, Bing and the
+  // single DuckDuckGo probe, skip the broad Google/Jina/SearXNG directory fan-out.
+  // The targeted Reddit and Facebook public-search fallbacks below still run
+  // when those indexed sources produce no usable group links.
+  const scopedFacebookGroupQuery =
+    platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query);
+  if (allowFallback !== false && directResults.length < limit && !scopedFacebookGroupQuery) {
     // Public search engines often return directory/article pages rather than
     // the social destination URL itself. Inspect a small number of relevant
     // pages and extract only links matching the requested network and type.
@@ -1794,7 +1794,8 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (directResults.length >= limit) break;
     }
   }
-  if (allowFallback !== false && directResults.length < limit && platform === "facebook" && targetType === "group") {
+  if (allowFallback !== false && directResults.length < limit && platform === "facebook" && targetType === "group" &&
+      (!scopedFacebookGroupQuery || directResults.length === 0)) {
     const redditResults = await fetchRedditDestinationResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
     for (const item of redditResults) {
       if (directSeen.has(item.url)) continue;
@@ -1803,7 +1804,8 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (directResults.length >= limit) break;
     }
   }
-  if (allowFallback !== false && directResults.length < limit && platform === "facebook") {
+  if (allowFallback !== false && directResults.length < limit && platform === "facebook" &&
+      (!scopedFacebookGroupQuery || directResults.length === 0)) {
     const facebookResults = await fetchFacebookPublicGroups(relevanceQuery, limit - directResults.length, diagnostics);
     for (const item of facebookResults) {
       if (directSeen.has(item.url)) continue;

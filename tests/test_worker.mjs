@@ -1889,3 +1889,101 @@ test("Facebook group search uses one bounded keyless DuckDuckGo fallback when in
     ));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test("scoped Facebook group search uses Reddit when Bing has no usable links and DuckDuckGo is challenged", async () => {
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    requests.push(parsed.hostname + parsed.pathname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") {
+        return new Response('<rss version="2.0"><channel></channel></rss>', {
+          status: 200, headers: { "content-type": "application/rss+xml" }
+        });
+      }
+      return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") {
+      return new Response("anomaly-modal captcha", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (parsed.hostname === "www.reddit.com" && parsed.pathname === "/search.json") {
+      return new Response(JSON.stringify({
+        data: { children: [{ data: {
+          title: "مجموعة أرامل العراق",
+          selftext: "رابط المجموعة: https://www.facebook.com/groups/iraq-widows/"
+        } }] }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected fallback request " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "ارملة", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-widows/");
+    assert.ok(requests.includes("www.reddit.com/search.json"), requests.join(", "));
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "DuckDuckGo" && provider.failed_calls > 0
+    ));
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "Reddit" && provider.raw_results > 0
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scoped Facebook group search uses Facebook public search when Reddit returns no group links", async () => {
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    requests.push(parsed.hostname + parsed.pathname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") {
+        return new Response('<rss version="2.0"><channel></channel></rss>', {
+          status: 200, headers: { "content-type": "application/rss+xml" }
+        });
+      }
+      return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") {
+      return new Response("captcha", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if ((parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") &&
+        parsed.pathname === "/search.json") {
+      return new Response(JSON.stringify({ data: { children: [] } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.hostname === "www.facebook.com" && parsed.pathname === "/search/groups/") {
+      return new Response(
+        '<html><body><a href="https://www.facebook.com/groups/iraq-widows/">مجموعة أرامل العراق</a></body></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    throw new Error("Unexpected fallback request " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "ارملة", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-widows/");
+    assert.ok(requests.includes("www.facebook.com/search/groups/"), requests.join(", "));
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "Facebook public search" && provider.raw_results > 0
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
