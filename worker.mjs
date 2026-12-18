@@ -2140,7 +2140,7 @@ async function searchFacebookPostIndexes(query, attempts, env) {
         return {
           title: String(item && item.title || item && item.url || "").slice(0, 240),
           url: String(item && item.url || "").trim(),
-          snippet: String(item && (item.snippet || item.description || item.content) || "").slice(0, 1200)
+          snippet: String(item && (item.snippet || item.description || item.content) || "")
         };
       }).filter(function (item) { return !!item.url; });
       attempts.push({
