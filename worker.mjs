@@ -237,9 +237,9 @@ function hasOnlyGenericSocialSearchMetadata(title, description) {
   const combined = stripMarkup(String(title || "") + " " + String(description || ""))
     .toLowerCase()
     .replace(/facebook|meta platforms?|log in|log on|sign up|see more|view more|join now|public group|group page|social network|photos?|videos?|posts?|people|community|communities|members?|groups?|pages?|profile|account|discover|search/gi, " ")
-    .replace(/[\\p{P}\\p{S}\\p{N}]+/gu, " ")
+    .replace(/[\p{P}\p{S}\p{N}]+/gu, " ")
     .trim();
-  const meaningfulTokens = combined.match(/[\\p{L}]{2,}/gu) || [];
+  const meaningfulTokens = combined.match(/[\p{L}]{2,}/gu) || [];
   const genericArabic = new Set(["مجموعة", "عام", "عامة", "انضم", "انضمام", "تسجيل", "الدخول", "المزيد", "عرض", "صور", "فيديو", "منشورات"]);
   return meaningfulTokens.length === 0 || meaningfulTokens.every(function (token) { return genericArabic.has(token); });
 }
