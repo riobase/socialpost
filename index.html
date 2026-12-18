@@ -545,10 +545,11 @@ function renderSearchResults(){
  box.innerHTML=searchResults.map(function(r,i){
   if(r.kind==='post'){
    var author=r.author_name||'Author not exposed by the public page';
+   var authorMarkup=r.author_url?'<a href="'+esc(r.author_url)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
    var postText=r.post_text||r.snippet||'No post text was exposed by the public search result.';
    var status=r.content_status||'Indexed public result';
    var when=r.published_at?'<span> · '+esc(r.published_at)+'</span>':'';
-   return '<div class="result platform-facebook"><div class="resultMain"><span class="resultTitle">'+esc(r.target_name||'Facebook destination')+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Writer:</strong> '+esc(author)+when+'</div><div class="postText">'+esc(postText)+'</div><div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open post on Facebook</a></div></div>';
+   return '<div class="result platform-facebook"><div class="resultMain"><span class="resultTitle">'+esc(r.target_name||'Facebook destination')+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Writer:</strong> '+authorMarkup+when+'</div><div class="postText">'+esc(postText)+'</div><div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open post on Facebook</a></div></div>';
   }
   var match=resultDestination(r),checked=match.destination&&selectedDestinationIds.has(match.destination.id),hasAudience=r.audience_count!==null&&r.audience_count!==undefined&&Number.isFinite(Number(r.audience_count))&&Number(r.audience_count)>=0,audience=hasAudience?'<div class="resultAudience">'+esc(Number(r.audience_count).toLocaleString()+' '+(r.audience_label||'followers'))+'</div>':'';
   return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+esc(r.title)+'</span>'+audience+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">View result</a></div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
