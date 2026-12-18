@@ -1678,7 +1678,7 @@ test("Arabic Facebook group search retries without city constraint when location
     assert.equal(body.returned, 1, JSON.stringify(body.results));
     assert.match(body.results[0].url, /iraq-widows/);
     assert.equal(body.location_relaxed, true);
-    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups") && !/Najaf/i.test(q)), bingQueries.join("\\n"));
+    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups") && /العراق/.test(q) && !/Najaf/i.test(q)), bingQueries.join("\\n"));
   } finally { globalThis.fetch = originalFetch; }
 });
 
