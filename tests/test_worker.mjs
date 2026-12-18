@@ -1987,3 +1987,33 @@ test("scoped Facebook group search uses Facebook public search when Reddit retur
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Arabic Facebook group search keeps valid Bing-scoped group links when snippets hide the topic", async () => {
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    requests.push(parsed.hostname + parsed.pathname);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com" && parsed.searchParams.get("format") === "rss") {
+      return new Response(
+        '<rss version="2.0"><channel><item><title>Log in or sign up to view</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>See more of Facebook</description></item></channel></rss>',
+        { status: 200, headers: { "content-type": "application/rss+xml" } }
+      );
+    }
+    throw new Error("Unexpected fallback request " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "ارملة", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-widows/");
+    assert.ok(requests.includes("www.bing.com/search"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
