@@ -1296,14 +1296,16 @@ async function fetchFallbackSearchPage(provider, query) {
           // a site: query is supplied. Never treat that feed as the scoped SERP:
           // if it contains no Facebook Group URLs, continue to the HTML search
           // endpoint, which may honor the requested site restriction.
-          const facebookGroupScoped = /site:facebook\\.com\\/groups/i.test(String(query || ""));
+          const facebookGroupScoped = String(query || "").toLowerCase().includes("site:facebook.com/groups");
           const scopedRssResults = facebookGroupScoped
             ? rssResults.filter(function (item) {
                 try {
                   const parsed = new URL(item.url);
-                  return /(^|\\.)facebook\\.com$/i.test(parsed.hostname) &&
-                    /^\\/groups\\//i.test(parsed.pathname);
+                  return (parsed.hostname === "facebook.com" || parsed.hostname.endsWith(".facebook.com")) &&
+                    parsed.pathname.toLowerCase().startsWith("/groups/");
                 } catch (_) { return false; }
+              })
+            : rssResults;
               })
             : rssResults;
           if (scopedRssResults.length) return scopedRssResults;
