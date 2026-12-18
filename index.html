@@ -501,7 +501,7 @@ async function discover(){
      var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
      return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
-    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 45 seconds':(error.message||'Post search failed')}}
+    }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 150 seconds':(error.message||'Post search failed')}}
     finally{completedTargets++;$('searchMsg').textContent='Step 2/2: checked '+completedTargets+' of '+selectedTargets.length+' destinations…';}
    }));
    var seenPosts=new Set();
