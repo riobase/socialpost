@@ -440,8 +440,8 @@ test("search paginates through Purili when hasNext is true", async () => {
     const r = await worker.fetch(new Request("https://worker.example/api/discover?q=education&platform=tiktok&type=profile&limit=10", origin));
     const b = await r.json();
     assert.equal(r.status, 200);
-    // Exact-topic, related-topic, and natural-language passes each paginate.
-    assert.deepEqual(pages, [1, 2, 1, 2, 1, 2]);
+    // Exact-topic and topic-independent natural-language passes paginate.
+    assert.deepEqual(pages, [1, 2, 1, 2]);
     assert.equal(b.returned, 1);
     assert.equal(b.results[0].url, "https://www.tiktok.com/@educator");
   } finally { globalThis.fetch = originalFetch; }
