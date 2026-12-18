@@ -1596,7 +1596,7 @@ test("exact scoped Bing results recover Arabic destinations with generic snippet
       const q = parsed.searchParams.get("q") || "";
       bingQueries.push(q);
       if (q.startsWith("site:facebook.com/groups")) {
-        return new Response('<rss version="2.0"><channel><item><title>Facebook public group</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>Open Facebook group</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+        return new Response('<rss version="2.0"><channel><item><title>مجموعة أرامل العراق</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>مجموعة للأرامل في العراق</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
       }
       return new Response('<rss version="2.0"><channel><item><title>The Teachers community - Facebook</title><link>https://www.facebook.com/groups/the-teachers-community/</link><description>A group for teachers and educators.</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
     }
