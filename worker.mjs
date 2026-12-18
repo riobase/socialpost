@@ -2298,6 +2298,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
       url: item.url,
       snippet: postText,
       author_name: details.author_name || "",
+      author_url: details.author_url || "",
       post_text: postText,
       published_at: details.published_at || "",
       content_status: details.post_text
