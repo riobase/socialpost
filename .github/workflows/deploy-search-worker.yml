@@ -105,13 +105,15 @@ jobs:
             { platform: "facebook", type: "group", q: "fitness" },
             { platform: "instagram", type: "profile", q: "education" },
             { platform: "tiktok", type: "profile", q: "education" },
-            { platform: "telegram", type: "group", q: "education" }
+            { platform: "telegram", type: "group", q: "education" },
+            { platform: "facebook", type: "group", q: "ارملة", location: "العراق" }
           ];
-          const lines = ["## Live social destination search: education", "", "| Destination | HTTP | Real destinations returned | Unavailable providers |", "|---|---:|---:|---|"];
+          const lines = ["## Live social destination search diagnostics", "", "| Destination | HTTP | Real destinations returned | Unavailable providers |", "|---|---:|---:|---|"];
           for (const target of targets) {
             const params = new URLSearchParams({
-              q: target.q || "education", platform: target.platform, type: target.type, limit: "2"
+              q: target.q || "education", platform: target.platform, type: target.type, limit: "5"
             });
+            if (target.location) params.set("location", target.location);
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 45000);
             try {
