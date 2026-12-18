@@ -2166,7 +2166,86 @@ async function searchFacebookPostIndexes(query, attempts, env) {
   return batches.flat();
 }
 
-function facebookPostMetadata(html) {
+function facebookProfileUrl(value) {
+  const raw = decodeEntities(String(value || "")).trim();
+  if (!raw) return "";
+  let parsed;
+  try { parsed = new URL(raw, "https://www.facebook.com"); } catch (_) { return ""; }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (parsed.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return "";
+  if (/^\/(groups?|pages?|events?|watch|marketplace|reel|stories|posts?)(\/|$)/i.test(parsed.pathname)) return "";
+  return allowedDestinationUrl(parsed.href, "facebook", "people");
+}
+
+function facebookPostMessageBlocks(source) {
+  const results = [];
+  const openTag = /<(div|article)\b([^>]*)>/gi;
+  let match;
+  while ((match = openTag.exec(source)) !== null && results.length < 12) {
+    const tag = match[1].toLowerCase();
+    const attrs = match[2] || "";
+    const isMessage = /\bdata-ad-preview\s*=\s*["']message["']/i.test(attrs) ||
+      /\bdata-ad-comet-preview\s*=\s*["']message["']/i.test(attrs) ||
+      /\bdata-testid\s*=\s*["']post_message["']/i.test(attrs);
+    if (!isMessage) continue;
+    const tokens = new RegExp("<\/?" + tag + "\b[^>]*>", "gi");
+    tokens.lastIndex = openTag.lastIndex;
+    let depth = 1, closeStart = -1, tokenMatch;
+    while ((tokenMatch = tokens.exec(source)) !== null) {
+      if (/^<\//.test(tokenMatch[0])) depth--;
+      else if (!/\/\s*>$/.test(tokenMatch[0])) depth++;
+      if (depth === 0) { closeStart = tokenMatch.index; break; }
+    }
+    if (closeStart < 0) continue;
+    const text = stripMarkup(source.slice(openTag.lastIndex, closeStart))
+      .replace(/\b(?:See more|See less)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+    if (text.length >= 20) results.push(text.slice(0, 20000));
+  }
+  return results;
+}
+
+function facebookStructuredPostMessages(source) {
+  const candidates = [];
+  const add = function (value) {
+    const text = stripMarkup(value).replace(/\b(?:See more|See less)\b/gi, " ").replace(/\s+/g, " ").trim();
+    if (text.length >= 20 && !isFacebookLoginWallText(text)) candidates.push(text.slice(0, 20000));
+  };
+  const visit = function (value, depth) {
+    if (depth > 12 || value == null) return;
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && depth < 12) {
+        try { visit(JSON.parse(trimmed), depth + 1); } catch (_) {}
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    if (typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      if (/^(message|articleBody|storyBody|postText)$/i.test(key)) {
+        if (typeof child === "string") add(child);
+        else if (child && typeof child === "object") {
+          if (typeof child.text === "string") add(child.text);
+          if (typeof child.body === "string") add(child.body);
+        }
+      }
+      visit(child, depth + 1);
+    }
+  };
+  const scripts = Array.from(source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)).slice(0, 60);
+  for (const match of scripts) {
+    const raw = match[1].trim();
+    if (!raw || raw.length > 180000) continue;
+    try { visit(JSON.parse(raw), 0); } catch (_) {}
+  }
+  return candidates;
+}
+
+function facebookPostMetadata(html, query) {
   const source = String(html || "");
   const meta = function (keys) {
     for (const tagMatch of source.matchAll(/<meta\b[^>]*>/gi)) {
@@ -2178,31 +2257,79 @@ function facebookPostMetadata(html) {
     }
     return "";
   };
-  let author = meta(["author", "article:author"]);
-  let body = meta(["og:description", "description", "twitter:description"]);
+  let author = meta(["author"]);
+  let authorUrl = facebookProfileUrl(meta(["article:author"]));
+  if (/^https?:\/\//i.test(author)) {
+    authorUrl = authorUrl || facebookProfileUrl(author);
+    author = "";
+  }
+  let excerpt = meta(["og:description", "description", "twitter:description"]);
   let publishedAt = meta(["article:published_time", "datepublished", "publish_date"]);
   let title = meta(["og:title", "twitter:title"]);
-  const loginWall = isFacebookLoginWallText(body) || isFacebookLoginWallText(title) ||
+  const loginWall = isFacebookLoginWallText(excerpt) || isFacebookLoginWallText(title) ||
     /\/login(?:\/|\?|$)|\/checkpoint(?:\/|\?|$)/i.test(source.slice(0, 5000));
-  if (isFacebookLoginWallText(body)) body = "";
+  if (isFacebookLoginWallText(excerpt)) excerpt = "";
   if (isFacebookLoginWallText(title) || /^facebook\s*[-|:]?\s*(log in|login|sign up)/i.test(title)) title = "";
-  const jsonLd = Array.from(source.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)).slice(0, 4);
+
+  const fullTextCandidates = facebookPostMessageBlocks(source);
+  const jsonLd = Array.from(source.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)).slice(0, 8);
   for (const match of jsonLd) {
     try {
       const parsed = JSON.parse(match[1]);
-      for (const item of (Array.isArray(parsed) ? parsed : [parsed])) {
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
         if (!item || typeof item !== "object") continue;
-        if (!body && typeof item.articleBody === "string") body = stripMarkup(item.articleBody).slice(0, 12000);
+        if (typeof item.articleBody === "string") fullTextCandidates.push(stripMarkup(item.articleBody).slice(0, 20000));
         const person = item.author;
-        if (!author && person) author = String(typeof person === "string" ? person : person.name || "").slice(0, 240);
+        if (person) {
+          const personName = typeof person === "string" ? person : String(person.name || "");
+          if (!author && personName && !/^https?:\/\//i.test(personName)) author = personName.slice(0, 240);
+          const personUrl = typeof person === "object" ? (person.url || person.sameAs) : (/^https?:\/\//i.test(personName) ? personName : "");
+          authorUrl = authorUrl || facebookProfileUrl(personUrl);
+        }
         if (!publishedAt && item.datePublished) publishedAt = String(item.datePublished).slice(0, 80);
         if (!title && item.headline) title = String(item.headline).slice(0, 240);
       }
     } catch (_) {}
   }
-  if (isFacebookLoginWallText(body)) body = "";
+  fullTextCandidates.push(...facebookStructuredPostMessages(source));
+
+  if (author) {
+    const wanted = author.toLowerCase().replace(/\s+/g, " ").trim();
+    for (const match of source.matchAll(/<a\b([^>]*)>([\s\S]{0,1200}?)<\/a\s*>/gi)) {
+      const attrs = match[1] || "";
+      const label = stripMarkup(match[2]).toLowerCase().replace(/\s+/g, " ").trim();
+      const rel = getAttribute(attrs, "rel").toLowerCase().split(/\s+/);
+      if (label !== wanted && !rel.includes("author")) continue;
+      authorUrl = authorUrl || facebookProfileUrl(getAttribute(attrs, "href"));
+      if (authorUrl) break;
+    }
+  }
+  if (!author && authorUrl) {
+    const authorLink = Array.from(source.matchAll(/<a\b([^>]*)>([\s\S]{0,1200}?)<\/a\s*>/gi)).find(function (match) {
+      return facebookProfileUrl(getAttribute(match[1] || "", "href")) === authorUrl;
+    });
+    if (authorLink) author = stripMarkup(authorLink[2]).slice(0, 240);
+  }
+
+  const fullText = fullTextCandidates
+    .map(function (candidate) { return stripMarkup(candidate).slice(0, 20000); })
+    .filter(function (candidate) {
+      return candidate.length >= 20 && !isFacebookLoginWallText(candidate) &&
+        (!query || postQueryMatches(query, title, candidate, 20));
+    })
+    .sort(function (a, b) { return b.length - a.length; })[0] || "";
   if (isFacebookLoginWallText(author)) author = "";
-  return { author_name: author, post_text: body, published_at: publishedAt, title: title, login_wall: loginWall };
+  return {
+    author_name: author,
+    author_url: authorUrl,
+    post_text: fullText,
+    post_excerpt: excerpt,
+    post_text_complete: !!fullText,
+    published_at: publishedAt,
+    title: title,
+    login_wall: loginWall
+  };
 }
 
 async function discoverFacebookPosts(query, target, requestedLimit, matchPercent, env) {
