@@ -1527,11 +1527,13 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // The first pass is deliberately site-scoped. Run Bing against that exact
   // scoped query too; previously the only Bing request happened on a later,
   // unscoped retry, which returned generic topic pages instead of destinations.
-  if (allowFallback !== false && isPlatformScopedQuery(query)) {
+  if (allowFallback !== false &&
+      (isPlatformScopedQuery(query) || (platform === "facebook" && targetType === "group"))) {
     try {
       const scopedBingResults = await fetchFallbackSearchPage("bing", query);
+      const bingProviderLabel = isPlatformScopedQuery(query) ? "Bing scoped search" : "Bing search";
       if (Array.isArray(diagnostics)) diagnostics.push({
-        provider: "Bing scoped search", status: "ok", result_count: scopedBingResults.length,
+        provider: bingProviderLabel, status: "ok", result_count: scopedBingResults.length,
         samples: scopedBingResults.slice(0, 5).map(function (item) {
           return { title: String(item.title || "").slice(0, 180), url: String(item.url || "").slice(0, 300), snippet: String(item.snippet || "").slice(0, 240) };
         })
@@ -1563,7 +1565,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // budget. The scoped Purili/Bing queries already constrain the destination
   // type; do not fan out to niche directories, SERP scrapers, Reddit, and
   // directory hydration on every retry when those indexes return no groups.
-  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
+  if (platform === "facebook" && targetType === "group") {
     return directResults.slice(0, limit);
   }
 
