@@ -240,8 +240,16 @@ function hasOnlyGenericSocialSearchMetadata(title, description) {
     .replace(/[\p{P}\p{S}\p{N}]+/gu, " ")
     .trim();
   const meaningfulTokens = combined.match(/[\p{L}]{2,}/gu) || [];
+  // Search snippets often leave conjunctions and helper verbs after the
+  // Facebook boilerplate is removed (for example: "or ... to view ... and").
+  // Ignore those words, but keep descriptive terms such as "teacher" so an
+  // unrelated group title is never treated as generic metadata.
+  const genericEnglish = new Set(["a", "an", "the", "or", "to", "and", "of", "for", "on", "in", "at", "is", "are", "you", "your", "view", "see", "sign", "log", "join", "now", "with", "more", "from", "by", "as"]);
   const genericArabic = new Set(["مجموعة", "عام", "عامة", "انضم", "انضمام", "تسجيل", "الدخول", "المزيد", "عرض", "صور", "فيديو", "منشورات"]);
-  return meaningfulTokens.length === 0 || meaningfulTokens.every(function (token) { return genericArabic.has(token); });
+  const specificTokens = meaningfulTokens.filter(function (token) {
+    return !genericEnglish.has(token) && !genericArabic.has(token);
+  });
+  return specificTokens.length === 0;
 }
 
 function topicMatches(query, title, description) {
