@@ -399,7 +399,7 @@ async function fetchDiscoveryJson(params,timeoutMs){
   try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
   return {response:response,data:data,base:base};
  }
- var primary=SEARCH_API||DEFAULT_SEARCH_API,first=null,firstError=null;
+ var primary=DEFAULT_SEARCH_API,first=null,firstError=null;
  try{first=await request(primary)}catch(e){firstError=e}
  var noUsableResults=first&&first.response.ok&&(!Array.isArray(first.data.results)||first.data.results.length===0);
  var needsBuiltInRetry=primary!==DEFAULT_SEARCH_API&&(!first||!first.response.ok||noUsableResults);
