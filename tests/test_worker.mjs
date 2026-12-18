@@ -1583,6 +1583,25 @@ test("Arabic destination search matches Arabic forms and rejects unrelated teach
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("scoped Bing accepts Facebook group URLs when Facebook hides the Arabic group metadata", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel><item><title>Facebook</title><link>https://www.facebook.com/groups/123456789012345/</link><description>Log in or sign up to view posts, photos and videos.</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({ q: "ارملة", location: "Najaf, Iraq", platform: "facebook", type: "group", limit: "1" });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/123456789012345/");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("exact scoped Bing results recover Arabic destinations with generic snippets but broad teacher results stay filtered", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
