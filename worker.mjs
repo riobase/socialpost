@@ -2677,7 +2677,9 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         await appendPass(regionalQuery, true, false, true);
       }
       if (results.length < requestedLimit && !isArabicFacebookGroupQuery) {
-        const naturalQuery = (query + " " + hint + (location ? " " + location : "")).trim();
+        const naturalQuery = platform === "facebook" && targetType === "group"
+          ? (scope + " " + query + " " + hint + (location ? " " + location : "")).trim()
+          : (query + " " + hint + (location ? " " + location : "")).trim();
         await appendPass(naturalQuery, true, false);
       }
 
