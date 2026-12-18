@@ -116,6 +116,13 @@ function topicSearchExpansion(query) {
       }
     }
   }
+  // Expand "mechanical" into the common engineering phrases used by group
+  // directories and search indexes. Keep the original term in the query and
+  // avoid broadening it to generic engineering groups.
+  if (/\bmechanical\b/i.test(String(query || ""))) {
+    return String(query).replace(/\bmechanical\b/i,
+      '(mechanical OR "mechanical engineering" OR "mechanical engineer" OR mechanics)');
+  }
   // Preserve the existing education-specific expansion.
   if (!/\beducation\b/i.test(String(query || ""))) return "";
   return String(query).replace(/\beducation\b/i, "(education OR learn OR learning OR school OR schools OR teacher OR teaching OR tech OR technology)");
