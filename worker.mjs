@@ -1503,7 +1503,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (!sourceUrl || sourceSeen.has(sourceUrl)) continue;
       sourceSeen.add(sourceUrl);
       const directUrl = allowedDestinationUrl(sourceUrl, platform, targetType);
-      const scopedDirectoryMatch = isPlatformScopedQuery(query) && !!directUrl;
+      const scopedDirectoryMatch = isPlatformScopedQuery(query) && !/\bOR\b/i.test(query) && !!directUrl;
       if (directUrl && !directSeen.has(directUrl) &&
           (scopedDirectoryMatch || topicMatches(relevanceQuery, item.title || sourceUrl, item.description))) {
         directSeen.add(directUrl);
@@ -1542,7 +1542,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of scopedBingResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        const exactScopedIndexMatch = !!trustScopedBingResults && !!canonical;
+        const exactScopedIndexMatch = !!trustScopedBingResults && !/\bOR\b/i.test(query) && !!canonical;
         if (canonical && (exactScopedIndexMatch || topicMatches(relevanceQuery, item.title, item.snippet)) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
@@ -1605,7 +1605,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
     // Some indexed directories expose links only in extracted text. Inspect
     // that text only when no individually relevant link was found in HTML.
-    if (!candidates.length && !(platform === "facebook" && targetType === "group")) {
+    if (!candidates.length) {
       const context = await fetchPuriliContext(entry.source.url);
       if (context) {
         const contextText = [
