@@ -1,4 +1,4 @@
-const CACHE = "socialmediaposts-static-v4";
+const CACHE = "socialmediaposts-static-v5";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
