@@ -134,6 +134,7 @@
 .onepage .postingStep .sectiontitle{margin-bottom:10px}
 .onepage .platformStepCard .platformSearchRow{margin-top:6px}
 @media(max-width:620px){.onepage .workflowCard{padding:13px}.onepage .postingStep{padding:11px}.onepage .workflowHeading h2{font-size:16px}}
+.searchFallback{margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}.searchFallback p{margin:5px 0 8px}.searchFallback>div+div{margin-top:6px}.searchFallback a{display:inline-block;color:var(--blue);font-weight:700;text-decoration:underline;text-underline-offset:2px;margin-right:5px}
 </style></head>
 <body><main class="main onepage"><header class="top pagehead"><div><div class="eyebrow">SOCIAL PUBLISHING</div><h1>smpost</h1></div><div class="topTools"><button class="btn secondary smallbtn" onclick="backup()">Backup</button><label class="btn ghost smallbtn" for="import">Restore</label><input type="file" id="import" accept="application/json" hidden></div></header>
 <section class="card workflowCard platformStepCard">
@@ -370,16 +371,71 @@ function providerStatusText(source){
  }).join(', ');
 }
 function fetchSearchWithTimeout(url,options,timeoutMs){
- var controller=new AbortController(),timer=setTimeout(function(){controller.abort()},timeoutMs||45000);
+ var controller=new AbortController(),timer;
  var requestOptions=Object.assign({},options||{},{signal:controller.signal});
- return fetch(url,requestOptions).finally(function(){clearTimeout(timer)});
+ return new Promise(function(resolve,reject){
+  var settled=false;
+  timer=setTimeout(function(){
+   controller.abort();
+   if(!settled){settled=true;reject(new Error('Search request timed out after '+Math.round((timeoutMs||15000)/1000)+' seconds.'))}
+  },timeoutMs||15000);
+  fetch(url,requestOptions).then(function(response){
+   if(settled)return;
+   var readJson=response.json.bind(response);
+   response.json=function(){return readJson().finally(function(){clearTimeout(timer)})};
+   settled=true;
+   resolve(response);
+  }).catch(function(error){
+   clearTimeout(timer);
+   if(!settled){settled=true;reject(error)}
+  });
+ });
+}
+function browserSearchFallback(query,location,rows,reason){
+ var scopes={
+  'facebook:group':'site:facebook.com/groups',
+  'facebook:page':'site:facebook.com -site:facebook.com/groups',
+  'facebook:people':'site:facebook.com/people OR site:facebook.com/profile.php',
+  'instagram:profile':'site:instagram.com',
+  'tiktok:profile':'site:tiktok.com/@',
+  'telegram:group':'site:t.me',
+  'telegram:channel':'site:t.me',
+  'x:profile':'site:x.com OR site:twitter.com',
+  'x:community':'site:x.com/i/communities',
+  'linkedin:page':'site:linkedin.com/company',
+  'linkedin:group':'site:linkedin.com/groups',
+  'linkedin:profile':'site:linkedin.com/in',
+  'youtube:channel':'site:youtube.com',
+  'pinterest:profile':'site:pinterest.com',
+  'pinterest:board':'site:pinterest.com'
+ };
+ var selected=(rows&&rows.length?rows:platformSearches);
+ var markup=selected.map(function(row){
+  var scope=scopes[row.platform+':'+row.type]||'';
+  var q=[scope,query,location].filter(Boolean).join(' ').trim();
+  var encoded=encodeURIComponent(q);
+  var links=[
+   '<a href="https://www.google.com/search?q='+encoded+'" target="_blank" rel="noopener">Google</a>',
+   '<a href="https://www.bing.com/search?q='+encoded+'" target="_blank" rel="noopener">Bing</a>',
+   '<a href="https://duckduckgo.com/?q='+encoded+'" target="_blank" rel="noopener">DuckDuckGo</a>'
+  ];
+  if(row.platform==='facebook'&&row.type==='group'){
+   var fbq=encodeURIComponent([query,location].filter(Boolean).join(' '));
+   links.push('<a href="https://www.facebook.com/search/groups/?q='+fbq+'" target="_blank" rel="noopener">Facebook Groups</a>');
+  }
+  return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
+ }).join('');
+ $('searchMsg').innerHTML='<div class="searchFallback"><div>'+esc(reason||'Automated search did not return usable destinations.')+'</div><p>Continue without the search API: open a search engine directly in your browser. These links do not use the smpost Worker or an API key.</p>'+markup+'</div>';
 }
 async function discover(){
  var mode=$('searchMode').value,keyword=$('topic').value.trim(),location=$('searchLocation').value.trim();
  var limit=Number(mode==='posts'?$('postLimit').value:$('searchCount').value);
  if(!keyword){$('searchMsg').textContent=mode==='posts'?'Enter the word or phrase to find inside posts.':'Enter a search topic.';return}
  if(!Number.isInteger(limit)||limit<1||limit>(mode==='posts'?100:300)){$('searchMsg').textContent=mode==='posts'?'Enter a whole number from 1 to 100 matching posts per destination.':'Enter a whole number from 1 to 300 results per platform.';return}
- if(!SEARCH_API){$('searchMsg').textContent='Connect your search backend above before searching.';return}
+ if(!SEARCH_API){
+  browserSearchFallback(mode==='posts'?($('postTargetTopic').value.trim()||keyword):keyword,location,platformSearches,'The search backend is not connected.');
+  return;
+ }
  if(location)localStorage.setItem('smp_search_location_v1',location);
  $('searchResults').innerHTML='';
  try{
@@ -394,26 +450,26 @@ async function discover(){
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
      var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
-     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
+     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},18000);
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
      return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
     }catch(error){return {row:row,results:[],searchSources:error.searchSources||null,error:error.message||'Destination search failed'}}
    }));
    if(discoveryBatches.every(function(batch){return !!batch.error})){
-    $('searchMsg').textContent='Destination search failed for every selected type: '+discoveryBatches.map(function(batch){return platformTypeLabel(batch.row.platform,batch.row.type)+': '+batch.error}).join(' · ');
+    browserSearchFallback(targetTopic,location,platformSearches,'Automated destination search timed out or failed: '+discoveryBatches.map(function(batch){return platformTypeLabel(batch.row.platform,batch.row.type)+': '+batch.error}).join(' · '));
     return;
    }
    var targets=[],targetSeen=new Set();
    discoveryBatches.forEach(function(batch){batch.results.forEach(function(target){var key=target.platform+'|'+target.type+'|'+target.url;if(!targetSeen.has(key)){targetSeen.add(key);targets.push(target)}})});
-   if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');$('searchMsg').textContent='No public destination links were returned for “'+targetTopic+'”. '+diagnostic+'. This means the connected public indexes did not return usable destination links; it does not prove that no matching Facebook destinations exist. Try a shorter or alternate phrase.';return}
+   if(!targets.length){var diagnostic=discoveryBatches.map(function(batch){return names(batch.row.platform)+' '+platformTypeLabel(batch.row.platform,batch.row.type)+': '+(batch.error?'error ('+batch.error+')':providerStatusText(batch.searchSources))}).join(' · ');browserSearchFallback(targetTopic,location,platformSearches,'No verified destination links were found for “'+targetTopic+'”. '+diagnostic+'. Continue with direct browser search; this does not depend on the Worker.');return}
    $('searchMsg').textContent='Step 2/2: checking “'+keyword+'” in public posts from '+targets.length+' destination(s), with '+matchPercent+'% minimum word match…';
    var completedTargets=0;
    var selectedTargets=targets.slice(0,destLimit);
    var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
      var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),match_percent:String(matchPercent),target_url:target.url,target_name:target.title||target.name||target.url});
-     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},45000);
+     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},18000);
      var data=await response.json();
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
      return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
@@ -441,7 +497,7 @@ async function discover(){
   var batches=await Promise.all(platformSearches.map(async function(row){
    try{
     var url=SEARCH_API+'/api/discover?'+new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
-    var response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'}),data=await response.json();
+    var response=await fetchSearchWithTimeout(url,{headers:{Accept:'application/json'},cache:'no-store'},18000),data=await response.json();
     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
     return {row:row,results:(data.results||[]).map(function(r){return Object.assign({},r,{platform:row.platform,type:row.type})}),locationRelaxed:!!data.location_relaxed,searchSources:data.search_sources||null,error:''};
    }catch(error){return {row:row,results:[],locationRelaxed:false,searchSources:error.searchSources||null,error:error.message||'Search failed'}}
@@ -451,9 +507,9 @@ async function discover(){
   renderSearchResults();setConnection(true,'Search backend connected.');
   var summary=batches.map(function(batch){var label=names(batch.row.platform)+' — '+platformTypeLabel(batch.row.platform,batch.row.type);return label+': '+(batch.error?'search error ('+batch.error+')':batch.results.length+' found'+(batch.locationRelaxed?' (broader location search)':''))}).join(' · ');
   if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' unique result(s). '+summary+'. Limit: '+limit+' per platform.'}
-  else if(batches.every(function(batch){return !!batch.error})){$('searchMsg').textContent='The search service responded with errors: '+summary+'. Check the connection or retry.'}
-  else{$('searchMsg').textContent='No indexed public matches were returned for “'+keyword+'”. '+summary+'. Try a shorter topic or remove the location filter.'}
- }catch(e){$('searchMsg').textContent='Search failed: '+e.message}
+  else if(batches.every(function(batch){return !!batch.error})){browserSearchFallback(keyword,location,platformSearches,'The automated search service timed out or returned errors: '+summary+'.')}
+  else{browserSearchFallback(keyword,location,platformSearches,'No verified indexed matches were returned for “'+keyword+'”. '+summary+'. You can continue with direct browser search.')}
+ }catch(e){browserSearchFallback(mode==='posts'?($('postTargetTopic').value.trim()||keyword):keyword,location,platformSearches,'Search could not complete: '+(e.message||'unknown error')+'. Use the direct browser links below.')}
 }
 function resultDestination(r){var url=r.platform==='facebook'&&r.type==='group'?canonicalFacebookGroupUrl({platform:r.platform,type:r.type,url:r.url}):r.url;return {url:url,destination:state.destinations.find(function(d){return d.platform===r.platform&&d.type===r.type&&canonicalFacebookGroupUrl(d)===url})}}
 function renderSearchResults(){
