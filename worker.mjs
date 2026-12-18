@@ -1292,7 +1292,21 @@ async function fetchFallbackSearchPage(provider, query) {
         if (rssResponse.ok) {
           const rssText = await rssResponse.text();
           const rssResults = extractRssResults(rssText);
-          if (rssResults.length) return rssResults;
+          // Bing's RSS endpoint can return its generic homepage feed even when
+          // a site: query is supplied. Never treat that feed as the scoped SERP:
+          // if it contains no Facebook Group URLs, continue to the HTML search
+          // endpoint, which may honor the requested site restriction.
+          const facebookGroupScoped = /site:facebook\\.com\\/groups/i.test(String(query || ""));
+          const scopedRssResults = facebookGroupScoped
+            ? rssResults.filter(function (item) {
+                try {
+                  const parsed = new URL(item.url);
+                  return /(^|\\.)facebook\\.com$/i.test(parsed.hostname) &&
+                    /^\\/groups\\//i.test(parsed.pathname);
+                } catch (_) { return false; }
+              })
+            : rssResults;
+          if (scopedRssResults.length) return scopedRssResults;
         }
       } catch (_) {
         // The RSS endpoint is experimental; HTML remains a compatibility fallback.
