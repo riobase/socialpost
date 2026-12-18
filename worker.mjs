@@ -2188,7 +2188,7 @@ function facebookPostMessageBlocks(source) {
       /\bdata-ad-comet-preview\s*=\s*["']message["']/i.test(attrs) ||
       /\bdata-testid\s*=\s*["']post_message["']/i.test(attrs);
     if (!isMessage) continue;
-    const tokens = new RegExp("<\/?" + tag + "\b[^>]*>", "gi");
+    const tokens = new RegExp("<\\/?" + tag + "\\b[^>]*>", "gi");
     tokens.lastIndex = openTag.lastIndex;
     let depth = 1, closeStart = -1, tokenMatch;
     while ((tokenMatch = tokens.exec(source)) !== null) {
