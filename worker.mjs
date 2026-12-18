@@ -1510,7 +1510,8 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         directResults.push({
           title: String(item.title || directUrl).slice(0, 240),
           url: directUrl,
-          snippet: String(item.description || "").slice(0, 600)
+          snippet: String(item.description || "").slice(0, 600),
+          _exact_scoped_index_match: scopedDirectoryMatch
         });
       } else if (!directUrl) {
         sourcePages.push({
@@ -1561,13 +1562,9 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
 
-  // Facebook group discovery must stay within a small, predictable request
-  // budget. The scoped Purili/Bing queries already constrain the destination
-  // type; do not fan out to niche directories, SERP scrapers, Reddit, and
-  // directory hydration on every retry when those indexes return no groups.
-  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
-    return directResults.slice(0, limit);
-  }
+  // Keep the Facebook group search budget bounded, but still inspect one
+  // high-ranking directory result. Bing often indexes a directory page rather
+  // than the Facebook group URL itself, so returning here loses valid groups.
 
   if (allowFallback !== false && directResults.length < limit && platform !== "other" && isPlatformScopedQuery(query)) {
     const nicheResults = await fetchNicheDirectoryResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
@@ -1608,7 +1605,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
     // Some indexed directories expose links only in extracted text. Inspect
     // that text only when no individually relevant link was found in HTML.
-    if (!candidates.length) {
+    if (!candidates.length && !(platform === "facebook" && targetType === "group")) {
       const context = await fetchPuriliContext(entry.source.url);
       if (context) {
         const contextText = [
@@ -1633,6 +1630,12 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       });
       if (directResults.length >= limit) return directResults.slice(0, limit);
     }
+  }
+  // For Facebook Groups, stop after exact/scoped indexing plus at most one
+  // extracted directory page. Avoid the many scraper and social-site fallbacks
+  // that previously exhausted Cloudflare's per-invocation subrequest budget.
+  if (platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query)) {
+    return directResults.slice(0, limit);
   }
   if (allowFallback !== false && directResults.length < limit) {
     // Public search engines often return directory/article pages rather than
