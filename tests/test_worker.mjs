@@ -425,7 +425,7 @@ test("Facebook group natural-language discovery also runs Bing fallback provider
     assert.equal(response.status, 200, JSON.stringify(payload));
     assert.equal(payload.returned, 1);
     assert.match(payload.results[0].url, /mechanical-engineer-network/);
-    assert.ok(bingQueries.some((q) => /public Facebook groups communities/i.test(q)));
+    assert.ok(bingQueries.some((q) => /site:facebook\.com\/groups/i.test(q) && /public Facebook groups communities/i.test(q)), bingQueries.join("\\n"));
     assert.ok(bingQueries.length > 0, "Bing fallback must actually be requested");
   } finally { globalThis.fetch = originalFetch; }
 });
