@@ -394,7 +394,7 @@ function fetchSearchWithTimeout(url,options,timeoutMs){
 async function fetchDiscoveryJson(params,timeoutMs){
  var query=String(params&&typeof params.toString==='function'?params.toString():params||'');
  async function request(base){
-  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||18000);
+  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||45000);
   var data;
   try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
   return {response:response,data:data,base:base};
