@@ -183,7 +183,11 @@ const ARABIC_TOPIC_EXPANSION_GROUPS = [
 
 function arabicSynonymGroupForTerm(term) {
   const termVariants = new Set(arabicSearchVariants(term));
-  for (const group of ARABIC_SYNONYM_GROUPS) {
+  // Apply the same Arabic spelling/plural families used to expand search
+  // queries when checking result titles and snippets. Previously discovery
+  // searched for أرامل but the relevance filter only accepted أرملة, so
+  // valid indexed group links were discarded after Bing returned them.
+  for (const group of ARABIC_SYNONYM_GROUPS.concat(ARABIC_TOPIC_EXPANSION_GROUPS)) {
     const groupVariants = new Set(group.flatMap(function (word) { return arabicSearchVariants(word); }));
     if (Array.from(termVariants).some(function (variant) { return groupVariants.has(variant); })) return group;
   }
