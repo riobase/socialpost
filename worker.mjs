@@ -233,6 +233,17 @@ function isPlatformScopedQuery(query) {
   return /(?:^|[\s(])site:(?:www\.)?(?:facebook\.com|instagram\.com|tiktok\.com|t\.me|x\.com|twitter\.com|linkedin\.com|youtube\.com|pinterest\.com)/i.test(String(query || ""));
 }
 
+function hasOnlyGenericSocialSearchMetadata(title, description) {
+  const combined = stripMarkup(String(title || "") + " " + String(description || ""))
+    .toLowerCase()
+    .replace(/facebook|meta platforms?|log in|log on|sign up|see more|view more|join now|public group|group page|social network|photos?|videos?|posts?|people|community|communities|members?|groups?|pages?|profile|account|discover|search/gi, " ")
+    .replace(/[\\p{P}\\p{S}\\p{N}]+/gu, " ")
+    .trim();
+  const meaningfulTokens = combined.match(/[\\p{L}]{2,}/gu) || [];
+  const genericArabic = new Set(["مجموعة", "عام", "عامة", "انضم", "انضمام", "تسجيل", "الدخول", "المزيد", "عرض", "صور", "فيديو", "منشورات"]);
+  return meaningfulTokens.length === 0 || meaningfulTokens.every(function (token) { return genericArabic.has(token); });
+}
+
 function topicMatches(query, title, description) {
   const terms = topicTerms(query);
   if (!terms.length) return false;
@@ -1544,8 +1555,11 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of scopedBingResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        const exactScopedIndexMatch = false; // Site-scoped search filters can be ignored; require topic evidence in the result itself.
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+        const exactScopedIndexMatch = !!trustScopedBingResults && platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query) && hasOnlyGenericSocialSearchMetadata(item.title, item.snippet);
+        // A scoped SERP can identify a relevant destination even when Facebook hides its
+        // group name and Bing exposes only generic login/index text. Trust only metadata
+        // that is entirely generic; meaningful off-topic titles/snippets remain filtered.
+        if (canonical && (topicMatches(relevanceQuery, item.title, item.snippet) || exactScopedIndexMatch) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
         } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
