@@ -2169,14 +2169,37 @@ function facebookPostMetadata(html) {
       const key = String(getAttribute(tag, "property") || getAttribute(tag, "name") || "").toLowerCase();
       if (keys.indexOf(key) < 0) continue;
       const content = getAttribute(tag, "content");
-      if (content) return stripMarkup(content).slice(0, 12000);
+      if (content) return stripMarkup(content);
     }
     return "";
   };
+  const normalizeFacebookAuthorUrl = function (value) {
+    try {
+      const parsed = new URL(decodeEntities(String(value || "")).trim(), "https://www.facebook.com");
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (parsed.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return "";
+      if (!/^\/(?:profile\.php|people\/[^/]+\/\d+|[A-Za-z0-9._-]+)\/?$/i.test(parsed.pathname)) return "";
+      return parsed.href;
+    } catch (_) { return ""; }
+  };
   let author = meta(["author", "article:author"]);
+  let authorUrl = normalizeFacebookAuthorUrl(meta(["author:url", "article:author:url"]));
   let body = meta(["og:description", "description", "twitter:description"]);
   let publishedAt = meta(["article:published_time", "datepublished", "publish_date"]);
   let title = meta(["og:title", "twitter:title"]);
+  if (!authorUrl) {
+    for (const tagMatch of source.matchAll(/<link\b[^>]*>/gi)) {
+      const tag = tagMatch[0];
+      if (/\bauthor\b/i.test(String(getAttribute(tag, "rel") || ""))) {
+        authorUrl = normalizeFacebookAuthorUrl(getAttribute(tag, "href"));
+        if (authorUrl) break;
+      }
+    }
+  }
+  if (!authorUrl && /^https?:\/\//i.test(author)) {
+    authorUrl = normalizeFacebookAuthorUrl(author);
+    if (authorUrl) author = "";
+  }
   const loginWall = isFacebookLoginWallText(body) || isFacebookLoginWallText(title) ||
     /\/login(?:\/|\?|$)|\/checkpoint(?:\/|\?|$)/i.test(source.slice(0, 5000));
   if (isFacebookLoginWallText(body)) body = "";
@@ -2187,9 +2210,14 @@ function facebookPostMetadata(html) {
       const parsed = JSON.parse(match[1]);
       for (const item of (Array.isArray(parsed) ? parsed : [parsed])) {
         if (!item || typeof item !== "object") continue;
-        if (!body && typeof item.articleBody === "string") body = stripMarkup(item.articleBody).slice(0, 12000);
+        if (!body && typeof item.articleBody === "string") body = stripMarkup(item.articleBody);
         const person = item.author;
         if (!author && person) author = String(typeof person === "string" ? person : person.name || "").slice(0, 240);
+        if (!authorUrl && person && typeof person === "object") {
+          const personUrl = person.url || person["@id"] ||
+            (Array.isArray(person.sameAs) ? person.sameAs[0] : person.sameAs);
+          authorUrl = normalizeFacebookAuthorUrl(personUrl);
+        }
         if (!publishedAt && item.datePublished) publishedAt = String(item.datePublished).slice(0, 80);
         if (!title && item.headline) title = String(item.headline).slice(0, 240);
       }
@@ -2197,7 +2225,15 @@ function facebookPostMetadata(html) {
   }
   if (isFacebookLoginWallText(body)) body = "";
   if (isFacebookLoginWallText(author)) author = "";
-  return { author_name: author, post_text: body, published_at: publishedAt, title: title, login_wall: loginWall };
+  if (!authorUrl && author) {
+    for (const anchorMatch of source.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+      const anchorText = stripMarkup(anchorMatch[2]).replace(/\s+/g, " ").trim();
+      if (anchorText.toLowerCase() !== author.toLowerCase()) continue;
+      authorUrl = normalizeFacebookAuthorUrl(getAttribute(anchorMatch[1] || "", "href"));
+      if (authorUrl) break;
+    }
+  }
+  return { author_name: author, author_url: authorUrl, post_text: body, published_at: publishedAt, title: title, login_wall: loginWall };
 }
 
 async function discoverFacebookPosts(query, target, requestedLimit, matchPercent, env) {
@@ -2247,7 +2283,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
       const html = await fetchPublicDirectoryHtml(item.url);
       if (html) details = facebookPostMetadata(html);
     }
-    const rawSnippet = String(item.snippet || "").slice(0, 1200);
+    const rawSnippet = String(item.snippet || "");
     const snippet = isFacebookLoginWallText(rawSnippet) ? "" : rawSnippet;
     const title = details.title || (isFacebookLoginWallText(item.title) ? "" : item.title) || "Facebook public post";
     // When the public page exposes the post body, verify that body too. Do not display
