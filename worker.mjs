@@ -487,7 +487,7 @@ async function fetchPuriliPage(query, page) {
   // Preserve search operators such as site: instead of allowing query correction to rewrite them.
   url.searchParams.set("exact", "1");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), 5500);
   try {
     const response = await fetch(url.toString(), {
       headers: {
@@ -519,7 +519,7 @@ async function fetchPuriliContext(sourceUrl) {
   const url = new URL("https://puri.li/api/context");
   url.searchParams.set("url", sourceUrl);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), 5500);
   try {
     const response = await fetch(url.toString(), {
       headers: { "accept": "application/json", "user-agent": "smpost-search-api/1.0" },
@@ -580,7 +580,7 @@ async function fetchPublicDirectoryHtml(sourceUrl) {
   sourceUrl = safePublicDirectoryUrl(sourceUrl);
   if (!sourceUrl) return "";
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), 5500);
   try {
     const response = await fetch(sourceUrl, {
       headers: {
@@ -1182,7 +1182,7 @@ async function fetchDuckDuckGoSearchPage(query) {
   const url = new URL("https://html.duckduckgo.com/html/");
   url.searchParams.set("q", query);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6500);
+  const timeout = setTimeout(() => controller.abort(), 5500);
   try {
     const response = await fetch(url.toString(), {
       headers: {
@@ -1194,7 +1194,7 @@ async function fetchDuckDuckGoSearchPage(query) {
       cf: { cacheTtl: 0, cacheEverything: false }
     });
     if (!response.ok) throw new Error("DuckDuckGo search returned HTTP " + response.status);
-    const html = (await response.text()).slice(0, 500000);
+    const html = await readResponseTextLimited(response, 400000);
     if (/anomaly-modal|botnet|captcha|Unfortunately, bots/i.test(html)) {
       throw new Error("DuckDuckGo search challenged this request");
     }
@@ -1227,7 +1227,7 @@ async function fetchFallbackSearchPage(provider, query) {
   if (provider === "searxng") return fetchSearxSearchPage(query);
   if (provider === "duckduckgo") return fetchDuckDuckGoSearchPage(query);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), 5500);
   try {
     if (provider.startsWith("jina")) {
       const engine = provider === "jina-bing" ? "https://www.bing.com/search" :
@@ -1468,12 +1468,9 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         detail: String(error && error.message ? error.message : "Brave Search failed").slice(0, 160)
       });
     }
-  } else if (Array.isArray(diagnostics)) {
-    diagnostics.push({
-      provider: "Brave Search API", status: "skipped", result_count: 0,
-      detail: "BRAVE_API_KEY is not configured in Cloudflare Worker secrets"
-    });
   }
+  // Brave is optional: the public-search path below works without a key.
+  // Do not report an absent optional secret as a search-provider failure.
   // Bound upstream fetches to prevent large requests exhausting the
   // Workers per-invocation subrequest budget during broad-query retries.
   // A single exact page per pass keeps broad multi-pass searches inside
@@ -1579,6 +1576,59 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
   if (directResults.length >= limit || platform === "other") {
     return directResults.slice(0, limit);
+  }
+
+  // Use one free, keyless HTML search fallback for Facebook Groups when
+  // Purili and Bing have no relevant destination. Try it only once per request,
+  // even when the Arabic spelling-expansion pass runs, to keep latency bounded.
+  const duckDuckGoAlreadyTried = Array.isArray(diagnostics) &&
+    diagnostics.some(function (attempt) { return /duckduckgo/i.test(attempt.provider); });
+  if (platform === "facebook" && targetType === "group" &&
+      directResults.length === 0 && !duckDuckGoAlreadyTried) {
+    try {
+      const duckDuckGoResults = await fetchFallbackSearchPage("duckduckgo", query);
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "DuckDuckGo", status: "ok", result_count: duckDuckGoResults.length,
+        samples: duckDuckGoResults.slice(0, 5).map(function (item) {
+          return {
+            title: String(item.title || "").slice(0, 180),
+            url: String(item.url || "").slice(0, 300),
+            snippet: String(item.snippet || "").slice(0, 240)
+          };
+        })
+      });
+      for (const item of duckDuckGoResults) {
+        const sourceUrl = String(item.url || "").trim();
+        const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
+        const hasTopicEvidence = topicMatches(
+          relevanceQuery, String(item.title || "") + " " + sourceUrl, item.snippet
+        );
+        if (canonical && hasTopicEvidence && !directSeen.has(canonical)) {
+          directSeen.add(canonical);
+          directResults.push({
+            title: String(item.title || canonical).slice(0, 240),
+            url: canonical,
+            snippet: String(item.snippet || "").slice(0, 600)
+          });
+        } else if (!canonical && hasTopicEvidence) {
+          const safeUrl = safePublicDirectoryUrl(sourceUrl);
+          if (safeUrl && !sourceSeen.has(safeUrl)) {
+            sourceSeen.add(safeUrl);
+            sourcePages.push({
+              url: safeUrl,
+              title: String(item.title || safeUrl).slice(0, 240),
+              description: String(item.snippet || "").slice(0, 600)
+            });
+          }
+        }
+        if (directResults.length >= limit) break;
+      }
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "DuckDuckGo", status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "DuckDuckGo search failed").slice(0, 160)
+      });
+    }
   }
 
   // Social profiles and groups are often linked from indexed directories and
@@ -2238,7 +2288,7 @@ export default {
         service: "smpost-search-api",
         search_configured: true,
         brave_api_configured: !!(env && env.BRAVE_API_KEY),
-        search_provider: "Brave Search API (optional), Purili, Bing, Jina, SearXNG, Reddit",
+        search_provider: "Purili, Bing, DuckDuckGo and other public indexes; no API key required",
         scheduler_configured: !!(env && env.SCHEDULE_QUEUE),
         scheduler_auth: "browser-scoped private tokens",
         scheduler_interval: "persistent Durable Object alarm at the next scheduled time",
