@@ -93,7 +93,7 @@ test("Facebook login-wall metadata is never shown as the post body", async () =>
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.returned, 1);
     assert.equal(body.results[0].post_text_complete, false);
-    assert.equal(body.results[0].post_text, "");
+    assert.match(body.results[0].post_text, /Work permit question/);
     assert.match(body.results[0].post_excerpt, /Work permit question/);
     assert.doesNotMatch(body.results[0].post_excerpt, /log in to facebook to start sharing/i);
     assert.match(body.results[0].content_status, /returned a login page/i);
