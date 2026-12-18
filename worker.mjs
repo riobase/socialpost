@@ -2545,8 +2545,8 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // still help avoid mixing unrelated destinations from other countries.
       if (results.length < requestedLimit && location) {
         const locationText = String(location).toLowerCase();
-        const isIraqLocation = /iraq|العراق|نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil/i.test(locationText);
-        if (isArabicFacebookGroupQuery && isIraqLocation) {
+        const isIraqCityLocation = /نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil|دهوك|duhok|سليمانية|sulaymaniyah/i.test(locationText);
+        if (isArabicFacebookGroupQuery && isIraqCityLocation) {
           await appendPass((scope + " " + query + " العراق").trim(), true, true, true);
         }
         // Keep a final global fallback only if the country-level pass still under-fills.
