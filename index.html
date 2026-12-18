@@ -377,8 +377,8 @@ function fetchSearchWithTimeout(url,options,timeoutMs){
   var settled=false;
   timer=setTimeout(function(){
    controller.abort();
-   if(!settled){settled=true;reject(new Error('Search request timed out after '+Math.round((timeoutMs||15000)/1000)+' seconds.'))}
-  },timeoutMs||15000);
+   if(!settled){settled=true;reject(new Error('Search request timed out after '+Math.round((timeoutMs||150000)/1000)+' seconds.'))}
+  },timeoutMs||150000);
   fetch(url,requestOptions).then(function(response){
    if(settled)return;
    var readJson=response.json.bind(response);
@@ -394,7 +394,7 @@ function fetchSearchWithTimeout(url,options,timeoutMs){
 async function fetchDiscoveryJson(params,timeoutMs){
  var query=String(params&&typeof params.toString==='function'?params.toString():params||'');
  async function request(base){
-  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||45000);
+  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||150000);
   var data;
   try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
   return {response:response,data:data,base:base};
@@ -480,7 +480,7 @@ async function discover(){
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
      var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
-     var outcome=await fetchDiscoveryJson(params,45000),response=outcome.response,data=outcome.data;
+     var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
      return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
     }catch(error){return {row:row,results:[],searchSources:error.searchSources||null,error:error.message||'Destination search failed'}}
@@ -498,7 +498,7 @@ async function discover(){
    var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
      var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),match_percent:String(matchPercent),target_url:target.url,target_name:target.title||target.name||target.url});
-     var outcome=await fetchDiscoveryJson(params,45000),response=outcome.response,data=outcome.data;
+     var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
      return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
     }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 45 seconds':(error.message||'Post search failed')}}
@@ -525,7 +525,7 @@ async function discover(){
   var batches=await Promise.all(platformSearches.map(async function(row){
    try{
     var params=new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
-    var outcome=await fetchDiscoveryJson(params,45000),response=outcome.response,data=outcome.data;
+    var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
     return {row:row,results:(data.results||[]).map(function(r){return Object.assign({},r,{platform:row.platform,type:row.type})}),locationRelaxed:!!data.location_relaxed,searchSources:data.search_sources||null,error:''};
    }catch(error){return {row:row,results:[],locationRelaxed:false,searchSources:error.searchSources||null,error:error.message||'Search failed'}}
