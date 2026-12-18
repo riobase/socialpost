@@ -103,7 +103,7 @@ function unwrapSearchUrl(value) {
   }
 }
 
-function topicSearchExpansion(query) {
+function arabicTopicVariantQuery(query) {
   // Search the user's exact Arabic spelling first, then try common spelling
   // and singular/plural forms if the exact pass returns too few destinations.
   const terms = topicTerms(query);
@@ -116,16 +116,9 @@ function topicSearchExpansion(query) {
       }
     }
   }
-  // Expand "mechanical" into the common engineering phrases used by group
-  // directories and search indexes. Keep the original term in the query and
-  // avoid broadening it to generic engineering groups.
-  if (/\bmechanical\b/i.test(String(query || ""))) {
-    return String(query).replace(/\bmechanical\b/i,
-      '(mechanical OR "mechanical engineering" OR "mechanical engineer" OR mechanics)');
-  }
-  // Preserve the existing education-specific expansion.
-  if (!/\beducation\b/i.test(String(query || ""))) return "";
-  return String(query).replace(/\beducation\b/i, "(education OR learn OR learning OR school OR schools OR teacher OR teaching OR tech OR technology)");
+  // Do not inject English topic synonyms. Search engines receive the user's
+  // own topic words; the general fallback adds platform context separately.
+  return "";
 }
 
 function topicTerms(query) {
@@ -2506,8 +2499,9 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Pass 1: precise platform path + exact user topic.
       await appendPass(searchQuery, true, false, true);
 
-      // Pass 2: semantic expansion for broad "education" searches.
-      const expandedTopic = topicSearchExpansion(query);
+      // Pass 2: expand only Arabic spelling and grammatical variants.
+      // English topic semantics are never hardcoded into the worker.
+      const expandedTopic = arabicTopicVariantQuery(query);
       if (results.length < requestedLimit && expandedTopic) {
         const expandedSearchQuery = (scope + " " + expandedTopic + (location ? " " + location : "")).trim();
         // This is still a platform-scoped query; trust valid Facebook group
@@ -2535,9 +2529,9 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         "pinterest:board": "Pinterest public boards"
       };
       const hint = hints[platform + ":" + targetType] || (platform + " " + targetType);
-      // Facebook group discovery uses only the exact and explicit spelling
-      // variant passes above. Natural-language retries trigger many scraper,
-      // directory, and social-site requests without improving group URL quality.
+      // Use a topic-independent fallback: keep the user's original terms and
+      // add only destination-type context. The final relevance filter still
+      // checks the original topic, so generic provider results are not accepted.
       const isArabicFacebookGroupQuery =
         platform === "facebook" && targetType === "group" && /[\u0600-\u06FF]/.test(query);
       // Arabic Facebook-group searches with no user-supplied location often
