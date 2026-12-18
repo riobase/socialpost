@@ -966,7 +966,7 @@ test("ignores Bing generic RSS homepage feed and falls through to scoped HTML re
     }
     if (parsed.hostname === "www.bing.com" && !parsed.searchParams.has("format")) {
       htmlFallbackRequested = true;
-      assert.match(parsed.searchParams.get("q") || "", /site:facebook\\.com\\/groups/i);
+      assert.ok((parsed.searchParams.get("q") || "").includes("site:facebook.com/groups"));
       return new Response(
         '<ol><li class="b_algo"><h2><a href="https://www.facebook.com/groups/iraq.engineers/">Iraq Engineers Community</a></h2><p>Public engineer community in Iraq</p></li></ol>',
         { status: 200, headers: { "content-type": "text/html" } }
