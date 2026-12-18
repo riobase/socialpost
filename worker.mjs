@@ -2374,10 +2374,10 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
   const metadataLimit = Math.min(18, requestedLimit, candidates.length);
   let hydratedPhraseMismatches = 0;
   const hydrated = await Promise.all(candidates.map(async function (item, index) {
-    let details = { author_name: "", post_text: "", published_at: "", title: "" };
+    let details = { author_name: "", author_url: "", post_text: "", post_excerpt: "", post_text_complete: false, published_at: "", title: "" };
     if (index < metadataLimit) {
       const html = await fetchPublicDirectoryHtml(item.url);
-      if (html) details = facebookPostMetadata(html);
+      if (html) details = facebookPostMetadata(html, query);
     }
     const rawSnippet = String(item.snippet || "").slice(0, 1200);
     const snippet = isFacebookLoginWallText(rawSnippet) ? "" : rawSnippet;
@@ -2388,21 +2388,25 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
       hydratedPhraseMismatches++;
       return null;
     }
-    const postText = details.post_text || snippet || "Post text is not publicly available in the indexed result.";
+    const postText = details.post_text || "";
+    const excerpt = details.post_excerpt || snippet;
     return {
       title: String(title).slice(0, 240),
       url: item.url,
-      snippet: postText,
+      snippet: postText || excerpt,
       author_name: details.author_name || "",
+      author_url: details.author_url || "",
       post_text: postText,
+      post_excerpt: excerpt,
+      post_text_complete: !!details.post_text_complete && !!postText,
       published_at: details.published_at || "",
       content_status: details.post_text
-        ? "Post text extracted from the publicly accessible Facebook page and matched your phrase."
+        ? "Complete post text extracted from the publicly accessible Facebook page."
         : details.login_wall
-          ? "Facebook returned a login page, not the post. Showing the matching indexed snippet only."
+          ? "Facebook returned a login page. The complete post text is not publicly available; open the post on Facebook."
           : index < metadataLimit
-            ? "Matching indexed search snippet only; the public Facebook page did not expose additional post metadata."
-            : "Matching indexed search snippet only; page details were not fetched in this search pass."
+            ? "Facebook exposed only a partial indexed description, not the complete post text."
+            : "The post page was not fetched in this search pass; complete post text is not yet verified."
     };
   }));
 
