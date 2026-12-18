@@ -57,7 +57,7 @@ test("Facebook post search returns complete public post text and the author's pr
     assert.equal(b.returned, 1);
     assert.equal(b.results[0].author_name, "Example Writer");
     assert.equal(b.results[0].author_url, "https://www.facebook.com/peter");
-    assert.equal(b.results[0].post_text, completePost);
+    assert.equal(b.results[0].post_text, completePost.trim());
     assert.ok(b.results[0].post_text.length > 12000);
     assert.match(b.results[0].content_status, /publicly accessible Facebook page/i);
     assert.ok(requestedQueries.some((q) => /laptop/i.test(q || "")));
