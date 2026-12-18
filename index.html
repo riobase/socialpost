@@ -391,6 +391,36 @@ function fetchSearchWithTimeout(url,options,timeoutMs){
   });
  });
 }
+async function fetchDiscoveryJson(params,timeoutMs){
+ var query=String(params&&typeof params.toString==='function'?params.toString():params||'');
+ async function request(base){
+  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||18000);
+  var data;
+  try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
+  return {response:response,data:data,base:base};
+ }
+ var primary=SEARCH_API||DEFAULT_SEARCH_API,first=null,firstError=null;
+ try{first=await request(primary)}catch(e){firstError=e}
+ var noUsableResults=first&&first.response.ok&&(!Array.isArray(first.data.results)||first.data.results.length===0);
+ var needsBuiltInRetry=primary!==DEFAULT_SEARCH_API&&(!first||!first.response.ok||noUsableResults);
+ if(needsBuiltInRetry){
+  try{
+   var backup=await request(DEFAULT_SEARCH_API);
+   if(backup.response.ok){
+    SEARCH_API=DEFAULT_SEARCH_API;
+    localStorage.removeItem(SEARCH_KEY);
+    var field=$('searchBackendUrl');if(field)field.value=DEFAULT_SEARCH_API;
+    setConnection(true,'Using the built-in search backend.');
+    return backup;
+   }
+   if(!first||!first.response.ok)return backup;
+  }catch(backupError){
+   if(!first&&!firstError)firstError=backupError;
+  }
+ }
+ if(first)return first;
+ throw firstError||new Error('Search request failed.');
+}
 function browserSearchFallback(query,location,rows,reason){
  var scopes={
   'facebook:group':'site:facebook.com/groups',
@@ -450,8 +480,7 @@ async function discover(){
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
      var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
-     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},18000);
-     var data=await response.json();
+     var outcome=await fetchDiscoveryJson(params,18000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
      return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
     }catch(error){return {row:row,results:[],searchSources:error.searchSources||null,error:error.message||'Destination search failed'}}
@@ -469,8 +498,7 @@ async function discover(){
    var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
      var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),match_percent:String(matchPercent),target_url:target.url,target_name:target.title||target.name||target.url});
-     var response=await fetchSearchWithTimeout(SEARCH_API+'/api/discover?'+params.toString(),{headers:{Accept:'application/json'},cache:'no-store'},18000);
-     var data=await response.json();
+     var outcome=await fetchDiscoveryJson(params,18000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
      return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
     }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 45 seconds':(error.message||'Post search failed')}}
@@ -496,8 +524,8 @@ async function discover(){
   $('searchMsg').textContent='Searching '+platformSearches.length+' selected platform(s)…';
   var batches=await Promise.all(platformSearches.map(async function(row){
    try{
-    var url=SEARCH_API+'/api/discover?'+new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
-    var response=await fetchSearchWithTimeout(url,{headers:{Accept:'application/json'},cache:'no-store'},18000),data=await response.json();
+    var params=new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
+    var outcome=await fetchDiscoveryJson(params,18000),response=outcome.response,data=outcome.data;
     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
     return {row:row,results:(data.results||[]).map(function(r){return Object.assign({},r,{platform:row.platform,type:row.type})}),locationRelaxed:!!data.location_relaxed,searchSources:data.search_sources||null,error:''};
    }catch(error){return {row:row,results:[],locationRelaxed:false,searchSources:error.searchSources||null,error:error.message||'Search failed'}}
