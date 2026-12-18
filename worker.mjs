@@ -1635,6 +1635,63 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
 
+  // Seven keyless discovery paths are used for Facebook Groups:
+  // Purili, Bing, DuckDuckGo, Google, Jina/Brave, Jina/Yahoo, and SearXNG.
+  // If any source errors, times out, is challenged, or returns no useful links,
+  // the remaining sources still run. These are independent endpoints, though
+  // Jina routes some requests through a shared reader service.
+  if (platform === "facebook" && targetType === "group" &&
+      allowFallback !== false && directResults.length < limit) {
+    const fallbackProviders = ["google", "jina-brave", "jina-yahoo", "searxng"];
+    const fallbackAttempts = await Promise.all(fallbackProviders.map(async function (provider) {
+      try {
+        const items = await fetchFallbackSearchPage(provider, query);
+        return { provider: provider, items: items, error: "" };
+      } catch (error) {
+        return {
+          provider: provider,
+          items: [],
+          error: String(error && error.message ? error.message : "Search request failed").slice(0, 160)
+        };
+      }
+    }));
+    for (const attempt of fallbackAttempts) {
+      if (Array.isArray(diagnostics)) diagnostics.push(attempt.error
+        ? { provider: attempt.provider, status: "error", result_count: 0, detail: attempt.error }
+        : {
+            provider: attempt.provider, status: "ok", result_count: attempt.items.length,
+            samples: attempt.items.slice(0, 5).map(function (item) {
+              return { title: String(item.title || "").slice(0, 180), url: String(item.url || "").slice(0, 300), snippet: String(item.snippet || "").slice(0, 240) };
+            })
+          });
+      for (const item of attempt.items) {
+        const sourceUrl = String(item.url || "").trim();
+        const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
+        const hasTopicEvidence = topicMatches(
+          relevanceQuery, String(item.title || "") + " " + sourceUrl, item.snippet
+        );
+        if (canonical && hasTopicEvidence && !directSeen.has(canonical)) {
+          directSeen.add(canonical);
+          directResults.push({
+            title: String(item.title || canonical).slice(0, 240),
+            url: canonical,
+            snippet: String(item.snippet || "").slice(0, 600)
+          });
+        } else if (!canonical && hasTopicEvidence) {
+          const safeUrl = safePublicDirectoryUrl(sourceUrl);
+          if (safeUrl && !sourceSeen.has(safeUrl)) {
+            sourceSeen.add(safeUrl);
+            sourcePages.push({
+              url: safeUrl,
+              title: String(item.title || safeUrl).slice(0, 240),
+              description: String(item.snippet || "").slice(0, 600)
+            });
+          }
+        }
+      }
+    }
+  }
+
   // Social profiles and groups are often linked from indexed directories and
   // creator roundups rather than indexed as standalone pages. Read those
   // already-indexed pages and extract only canonical links on the requested platform.
