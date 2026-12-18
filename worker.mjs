@@ -2540,16 +2540,22 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         await appendPass(naturalQuery, true, false);
       }
 
-      // Pass 4: only after targeted searches under-fill, retry without the
-      // location constraint. Keep the platform words and destination type.
+      // Pass 4: relax a city-level location to its country before going global.
+      // Arabic Facebook group indexes often omit city metadata, but country terms
+      // still help avoid mixing unrelated destinations from other countries.
       if (results.length < requestedLimit && location) {
-        // Arabic Facebook group names often have little location metadata in public indexes.
-        // If a city-qualified query under-fills, retry the exact scoped phrase without
-        // the city instead of suppressing the location-relaxation pass.
-        const broaderQuery = isArabicFacebookGroupQuery
-          ? (scope + " " + query).trim()
-          : (query + " " + hint).trim();
-        await appendPass(broaderQuery, true, true, isArabicFacebookGroupQuery);
+        const locationText = String(location).toLowerCase();
+        const isIraqLocation = /iraq|العراق|نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil/i.test(locationText);
+        if (isArabicFacebookGroupQuery && isIraqLocation) {
+          await appendPass((scope + " " + query + " العراق").trim(), true, true, true);
+        }
+        // Keep a final global fallback only if the country-level pass still under-fills.
+        if (results.length < requestedLimit) {
+          const broaderQuery = isArabicFacebookGroupQuery
+            ? (scope + " " + query).trim()
+            : (query + " " + hint).trim();
+          await appendPass(broaderQuery, true, true, isArabicFacebookGroupQuery);
+        }
       }
 
       // Select the first requestedLimit candidates only after relevance ranking.
