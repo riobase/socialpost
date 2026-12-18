@@ -2388,8 +2388,12 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
       hydratedPhraseMismatches++;
       return null;
     }
-    const postText = details.post_text || "";
     const excerpt = details.post_excerpt || snippet;
+    const postText = details.post_text || excerpt || "";
+    if (!details.post_text && excerpt && !postQueryMatches(query, title, excerpt, matchPercent)) {
+      hydratedPhraseMismatches++;
+      return null;
+    }
     return {
       title: String(title).slice(0, 240),
       url: item.url,
