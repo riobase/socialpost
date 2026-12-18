@@ -510,7 +510,7 @@ async function fetchPuriliPage(query, page) {
   // Preserve search operators such as site: instead of allowing query correction to rewrite them.
   url.searchParams.set("exact", "1");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(url.toString(), {
       headers: {
@@ -542,7 +542,7 @@ async function fetchPuriliContext(sourceUrl) {
   const url = new URL("https://puri.li/api/context");
   url.searchParams.set("url", sourceUrl);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(url.toString(), {
       headers: { "accept": "application/json", "user-agent": "smpost-search-api/1.0" },
@@ -603,7 +603,7 @@ async function fetchPublicDirectoryHtml(sourceUrl) {
   sourceUrl = safePublicDirectoryUrl(sourceUrl);
   if (!sourceUrl) return "";
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(sourceUrl, {
       headers: {
@@ -1138,7 +1138,7 @@ async function fetchSearxSearchPage(query) {
   const failures = [];
   for (const base of instances) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
+    const timeout = setTimeout(() => controller.abort(), 150000);
     try {
       const url = new URL(base + "/search");
       url.searchParams.set("q", query);
@@ -1170,7 +1170,7 @@ async function fetchBraveSearch(query, limit, apiKey) {
   url.searchParams.set("count", String(Math.min(20, Math.max(1, limit))));
   url.searchParams.set("safesearch", "moderate");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(url.toString(), {
       headers: {
@@ -1205,7 +1205,7 @@ async function fetchDuckDuckGoSearchPage(query) {
   const url = new URL("https://html.duckduckgo.com/html/");
   url.searchParams.set("q", query);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(url.toString(), {
       headers: {
@@ -1250,7 +1250,7 @@ async function fetchFallbackSearchPage(provider, query) {
   if (provider === "searxng") return fetchSearxSearchPage(query);
   if (provider === "duckduckgo") return fetchDuckDuckGoSearchPage(query);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     if (provider.startsWith("jina")) {
       const engine = provider === "jina-bing" ? "https://www.bing.com/search" :
@@ -1346,7 +1346,7 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
     url.searchParams.set("sort", "relevance");
     url.searchParams.set("raw_json", "1");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6500);
+    const timeout = setTimeout(() => controller.abort(), 150000);
     try {
       const response = await fetch(url.toString(), {
         headers: {
@@ -1401,7 +1401,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
   const url = new URL("https://www.facebook.com/search/groups/");
   url.searchParams.set("q", query);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6500);
+  const timeout = setTimeout(() => controller.abort(), 150000);
   try {
     const response = await fetch(url.toString(), {
       headers: {
