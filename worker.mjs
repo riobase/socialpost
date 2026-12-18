@@ -2443,14 +2443,17 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         "pinterest:board": "Pinterest public boards"
       };
       const hint = hints[platform + ":" + targetType] || (platform + " " + targetType);
-      if (results.length < requestedLimit) {
+      // Facebook group discovery uses only the exact and explicit spelling
+      // variant passes above. Natural-language retries trigger many scraper,
+      // directory, and social-site requests without improving group URL quality.
+      if (results.length < requestedLimit && !(platform === "facebook" && targetType === "group")) {
         const naturalQuery = (query + " " + hint + (location ? " " + location : "")).trim();
         await appendPass(naturalQuery, true, false);
       }
 
       // Pass 4: only after targeted searches under-fill, retry without the
       // location constraint. Keep the platform words and destination type.
-      if (results.length < requestedLimit && location) {
+      if (results.length < requestedLimit && location && !(platform === "facebook" && targetType === "group")) {
         const broaderQuery = (query + " " + hint).trim();
         await appendPass(broaderQuery, true, true);
       }
