@@ -32,7 +32,7 @@ test("Facebook post search returns public post text and author when exposed", as
     }
     if (parsed.hostname === "www.facebook.com") {
       return new Response(
-        '<html><head><meta property="og:title" content="Laptop discussion"><meta property="og:description" content="Laptop for sale and discussion."><meta name="author" content="Example Writer"><meta property="article:published_time" content="2026-12-10T10:00:00Z"></head></html>',
+        '<html><head><meta property="og:title" content="Laptop discussion"><meta property="og:description" content="Laptop for sale and discussion…"><meta name="author" content="Example Writer"><meta property="article:author" content="https://www.facebook.com/example.writer"><meta property="article:published_time" content="2026-12-10T10:00:00Z"></head><body><div data-ad-preview="message">Laptop for sale and discussion. Full details, condition, price, and pickup information are available in this complete public post body.</div></body></html>',
         { status: 200, headers: { "content-type": "text/html" } }
       );
     }
@@ -55,7 +55,10 @@ test("Facebook post search returns public post text and author when exposed", as
     assert.equal(r.status, 200, JSON.stringify(b));
     assert.equal(b.returned, 1);
     assert.equal(b.results[0].author_name, "Example Writer");
-    assert.match(b.results[0].post_text, /Laptop for sale/);
+    assert.equal(b.results[0].author_url, "https://www.facebook.com/example.writer");
+    assert.equal(b.results[0].post_text_complete, true);
+    assert.match(b.results[0].post_text, /complete public post body/i);
+    assert.match(b.results[0].post_excerpt, /Laptop for sale/);
     assert.match(b.results[0].content_status, /publicly accessible Facebook page/i);
     assert.ok(requestedQueries.some((q) => /laptop/i.test(q || "")));
   } finally { globalThis.fetch = originalFetch; }
