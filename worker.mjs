@@ -1466,6 +1466,41 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
   }
 }
 
+async function fetchUnipileFacebookGroups(keywords, limit, apiKey, accountId) {
+  const url = new URL("https://api.unipile.com/v2/" + encodeURIComponent(accountId) + "/search/groups");
+  url.searchParams.set("limit", String(Math.min(50, Math.max(1, limit))));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(url.toString(), {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "X-API-KEY": apiKey,
+        "user-agent": "smpost-search-api/1.0"
+      },
+      body: JSON.stringify({ keywords: keywords, is_public: true }),
+      signal: controller.signal,
+      cf: { cacheTtl: 0, cacheEverything: false }
+    });
+    if (!response.ok) throw new Error("Unipile returned HTTP " + response.status);
+    const payload = await response.json();
+    const rows = payload && Array.isArray(payload.data) ? payload.data : [];
+    return rows.map(function (item) {
+      return {
+        title: String(item.name || "Facebook public group").slice(0, 240),
+        url: String(item.profile_url || ""),
+        snippet: String(item.description || "").slice(0, 600),
+        members_count: Number.isFinite(Number(item.members_count)) ? Number(item.members_count) : null,
+        membership_status: String(item.membership_status || "")
+      };
+    }).filter(function (item) { return item.url; });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env, trustScopedBingResults) {
   const relevanceQuery = topicQuery || query;
   const sourcePages = [];
@@ -1479,6 +1514,38 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         return String(attempt.provider || "").toLowerCase() === String(provider || "").toLowerCase();
       });
   };
+
+  // Unipile performs Facebook group search through a connected Facebook account.
+  // Configure UNIPILE_API_KEY and UNIPILE_ACCOUNT_ID as Cloudflare Worker secrets.
+  if (facebookGroupSearch && env && env.UNIPILE_API_KEY && env.UNIPILE_ACCOUNT_ID) {
+    try {
+      const unipileQuery = String(relevanceQuery || query).trim();
+      const rows = await fetchUnipileFacebookGroups(unipileQuery, limit, env.UNIPILE_API_KEY, env.UNIPILE_ACCOUNT_ID);
+      const accepted = [];
+      for (const item of rows) {
+        const canonical = allowedDestinationUrl(item.url, "facebook", "group");
+        if (!canonical || !topicMatches(unipileQuery, item.title, item.snippet) || directSeen.has(canonical)) continue;
+        directSeen.add(canonical);
+        accepted.push({
+          title: item.title, url: canonical, snippet: item.snippet,
+          members_count: item.members_count, membership_status: item.membership_status
+        });
+      }
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Unipile Facebook Groups API", status: "ok", result_count: accepted.length,
+        samples: accepted.slice(0, 5).map(function (item) {
+          return { title: item.title, url: item.url, snippet: item.snippet };
+        })
+      });
+      directResults.push.apply(directResults, accepted);
+      if (directResults.length >= limit) return directResults.slice(0, limit);
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Unipile Facebook Groups API", status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 160)
+      });
+    }
+  }
 
   // Prefer a supported search API over scraping SERP HTML. The key is a
   // Cloudflare Worker secret (BRAVE_API_KEY), never a browser or repository value.
