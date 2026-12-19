@@ -1524,7 +1524,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       const accepted = [];
       for (const item of rows) {
         const canonical = allowedDestinationUrl(item.url, "facebook", "group");
-        if (!canonical || !topicMatches(unipileQuery, item.title, item.snippet) || directSeen.has(canonical)) continue;
+        if (!canonical || directSeen.has(canonical)) continue;
         directSeen.add(canonical);
         accepted.push({
           title: item.title, url: canonical, snippet: item.snippet,
