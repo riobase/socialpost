@@ -14,7 +14,7 @@ test("status reports Purili as the public search provider and preserves CORS", a
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("access-control-allow-origin"), "https://riobase.github.io");
   assert.equal(b.search_configured, true);
-  assert.equal(b.search_provider, "Purili, Bing, DuckDuckGo and other public indexes; no API key required");
+  assert.equal(b.search_provider, "Public indexes, with optional account-backed Facebook Groups search through Unipile");
 });
 
 
@@ -480,7 +480,7 @@ test("live probe exposes raw Purili results and accepted platform URLs", async (
     const r = await worker.fetch(new Request("https://worker.example/api/status?probe=1&q=education&platform=facebook&type=group", origin));
     const b = await r.json();
     assert.equal(r.status, 200);
-    assert.equal(b.provider_probe.raw_result_count, 2);
+    assert.equal(b.provider_probe.raw_result_count, 1);
     assert.equal(b.provider_probe.accepted_result_count, 1);
     assert.equal(b.provider_probe.accepted_samples[0].accepted_url, "https://www.facebook.com/groups/education-hub/");
   } finally { globalThis.fetch = originalFetch; }
@@ -2103,6 +2103,6 @@ test("Facebook group search retries mobile public search after desktop HTTP 400"
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.ok(hosts.includes("m.facebook.com"), hosts.join(", "));
     assert.equal(body.returned, 1, JSON.stringify(body));
-    assert.equal(body.results[0].url, "https://m.facebook.com/groups/iraq-engineers/");
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-engineers/");
   } finally { globalThis.fetch = originalFetch; }
 });

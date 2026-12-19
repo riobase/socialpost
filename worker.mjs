@@ -400,6 +400,7 @@ function allowedDestinationUrl(value, platform, targetType) {
   } catch (_) {
     return "";
   }
+  if (platform === "facebook" && /^(?:m|mbasic)\.facebook\.com$/i.test(parsed.hostname)) parsed.hostname = "www.facebook.com";
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (parsed.protocol !== "https:" || !host || parsed.username || parsed.password) return "";
 
@@ -1600,7 +1601,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 200)
         });
       }
-    } else if (Array.isArray(diagnostics)) {
+    } else if (!(env && env.BRAVE_API_KEY) && Array.isArray(diagnostics)) {
       diagnostics.push({
         provider: "Unipile Facebook Groups API",
         status: "unconfigured",
