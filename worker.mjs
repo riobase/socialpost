@@ -1564,7 +1564,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // topic-only Purili lookup to discover indexed directories. Extracted links
   // are still restricted to the requested Facebook group and topic.
   if (allowFallback !== false && platform === "facebook" && targetType === "group" &&
-      isPlatformScopedQuery(query) && directResults.length < limit && sourcePages.length === 0) {
+      isPlatformScopedQuery(query) && directResults.length === 0 && sourcePages.length === 0) {
     try {
       const directoryPayload = await fetchPuriliPage(relevanceQuery, 1);
       if (Array.isArray(diagnostics)) diagnostics.push({
