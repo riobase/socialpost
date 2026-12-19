@@ -1545,7 +1545,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 160)
       });
     }
-  } else if (facebookGroupSearch && Array.isArray(diagnostics)) {
+  } else if (facebookGroupSearch && !(env && env.BRAVE_API_KEY) && Array.isArray(diagnostics)) {
     diagnostics.push({
       provider: "Unipile Facebook Groups API",
       status: "unconfigured",
