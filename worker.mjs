@@ -1412,60 +1412,84 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
 }
 
 async function fetchFacebookPublicGroups(query, limit, diagnostics) {
-  const url = new URL("https://www.facebook.com/search/groups/");
-  url.searchParams.set("q", query);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 150000);
-  try {
-    const response = await fetch(url.toString(), {
-      headers: {
-        "accept": "text/html,application/xhtml+xml",
-        "accept-language": "en-US,en;q=0.9",
-        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
-      },
-      signal: controller.signal,
-      redirect: "follow",
-      cf: { cacheTtl: 0, cacheEverything: false }
-    });
-    if (!response.ok) {
-      if (Array.isArray(diagnostics)) diagnostics.push({ provider: "Facebook public search", status: "error", result_count: 0, detail: "Facebook returned HTTP " + response.status });
-      return [];
-    }
-    const html = await response.text();
-    const results = [];
-    const seen = new Set();
-    for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]{0,1800}?)<\/a\s*>/gi)) {
-      const hrefMatch = (match[1] || "").match(/\bhref\s*=\s*(["'])(.*?)\1/i);
-      if (!hrefMatch) continue;
-      const canonical = allowedDestinationUrl(unwrapSearchUrl(decodeEntities(hrefMatch[2])), "facebook", "group");
-      if (!canonical || seen.has(canonical)) continue;
-      const title = stripMarkup(match[2]).slice(0, 240);
-      const snippet = stripMarkup(html.slice(Math.max(0, match.index - 250), match.index + match[0].length + 250)).slice(0, 600);
-      if (!topicMatches(query, title, snippet)) continue;
-      seen.add(canonical);
-      results.push({ title: title || "Facebook public group", url: canonical, snippet });
-      if (results.length >= limit) return results;
-    }
-    for (const rawUrl of extractDestinationLinks(html)) {
-      const canonical = allowedDestinationUrl(rawUrl, "facebook", "group");
-      if (!canonical || seen.has(canonical)) continue;
-      const index = html.indexOf(rawUrl);
-      const snippet = stripMarkup(html.slice(Math.max(0, index - 250), index + rawUrl.length + 250)).slice(0, 600);
-      if (!topicMatches(query, "", snippet)) continue;
-      seen.add(canonical);
-      results.push({ title: "Facebook public group", url: canonical, snippet });
-      if (results.length >= limit) break;
-    }
-    if (Array.isArray(diagnostics)) diagnostics.push({ provider: "Facebook public search", status: "ok", result_count: results.length });
-    return results;
-  } catch (error) {
-    if (Array.isArray(diagnostics)) diagnostics.push({ provider: "Facebook public search", status: "error", result_count: 0, detail: String(error && error.message ? error.message : "Facebook search failed").slice(0, 160) });
-    return [];
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+  const hosts = [
+    { host: "www.facebook.com", userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" },
+    { host: "m.facebook.com", userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36" },
+    { host: "mbasic.facebook.com", userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Mobile Safari/537.36" }
+  ];
 
+  for (const entry of hosts) {
+    const url = new URL("https://" + entry.host + "/search/groups/");
+    url.searchParams.set("q", query);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const provider = entry.host === "www.facebook.com"
+      ? "Facebook public search"
+      : "Facebook public search (" + entry.host + ")";
+    try {
+      const response = await fetch(url.toString(), {
+        headers: {
+          "accept": "text/html,application/xhtml+xml",
+          "accept-language": "en-US,en;q=0.9",
+          "user-agent": entry.userAgent
+        },
+        signal: controller.signal,
+        redirect: "follow",
+        cf: { cacheTtl: 0, cacheEverything: false }
+      });
+      if (!response.ok) {
+        if (Array.isArray(diagnostics)) diagnostics.push({
+          provider: provider, status: "error", result_count: 0,
+          detail: entry.host + " returned HTTP " + response.status
+        });
+        // The desktop endpoint can reject anonymous requests with HTTP 400
+        // even when a mobile public-search endpoint can return public links.
+        continue;
+      }
+
+      const html = await response.text();
+      const results = [];
+      const seen = new Set();
+      for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]{0,1800}?)<\/a\s*>/gi)) {
+        const hrefMatch = (match[1] || "").match(/\bhref\s*=\s*(["'])(.*?)\1/i);
+        if (!hrefMatch) continue;
+        const canonical = allowedDestinationUrl(unwrapSearchUrl(decodeEntities(hrefMatch[2])), "facebook", "group");
+        if (!canonical || seen.has(canonical)) continue;
+        const title = stripMarkup(match[2]).slice(0, 240);
+        const snippet = stripMarkup(html.slice(Math.max(0, match.index - 250), match.index + match[0].length + 250)).slice(0, 600);
+        if (!topicMatches(query, title, snippet)) continue;
+        seen.add(canonical);
+        results.push({ title: title || "Facebook public group", url: canonical, snippet });
+        if (results.length >= limit) break;
+      }
+      if (results.length < limit) {
+        for (const rawUrl of extractDestinationLinks(html)) {
+          const canonical = allowedDestinationUrl(rawUrl, "facebook", "group");
+          if (!canonical || seen.has(canonical)) continue;
+          const index = html.indexOf(rawUrl);
+          const snippet = stripMarkup(html.slice(Math.max(0, index - 250), index + rawUrl.length + 250)).slice(0, 600);
+          if (!topicMatches(query, "", snippet)) continue;
+          seen.add(canonical);
+          results.push({ title: "Facebook public group", url: canonical, snippet });
+          if (results.length >= limit) break;
+        }
+      }
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: provider, status: "ok", result_count: results.length
+      });
+      if (results.length) return results;
+      // An empty desktop response may be a login shell; try mobile rendering.
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: provider, status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "Facebook search failed").slice(0, 160)
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return [];
+}
 async function fetchUnipileFacebookGroups(keywords, limit, apiKey, accountId) {
   const endpoint = "https://api.unipile.com/v2/" + encodeURIComponent(accountId) + "/search/groups";
   const pageSize = Math.min(50, Math.max(1, limit));
@@ -1547,7 +1571,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     if (env && env.UNIPILE_API_KEY && env.UNIPILE_ACCOUNT_ID) {
       try {
         const unipileQuery = String(query || "")
-          .replace(/^\\s*site:facebook\\.com\\/groups\\s*/i, "")
+          .replace(/^\s*site:facebook\.com\/groups\s*/i, "")
           .trim() || String(relevanceQuery || "").trim();
         const rows = await fetchUnipileFacebookGroups(unipileQuery, limit, env.UNIPILE_API_KEY, env.UNIPILE_ACCOUNT_ID);
         const accepted = [];

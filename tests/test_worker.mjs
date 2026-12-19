@@ -2046,3 +2046,63 @@ test("Arabic Facebook group search keeps valid Bing-scoped group links when snip
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Unipile Facebook group search strips the site operator and keeps the location", async () => {
+  let sentBody;
+  globalThis.fetch = async (url, options = {}) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.hostname, "api.unipile.com");
+    sentBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      data: [{
+        name: "Iraq Engineers",
+        profile_url: "https://www.facebook.com/groups/iraq-engineers/",
+        description: "Public group for engineers in Iraq."
+      }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=engineer&location=Iraq&platform=facebook&type=group&limit=10",
+      origin
+    ), { UNIPILE_API_KEY: "test-key", UNIPILE_ACCOUNT_ID: "test-account" });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(sentBody.keywords, "engineer Iraq");
+    assert.equal(body.returned, 1);
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-engineers/");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Facebook group search retries mobile public search after desktop HTTP 400", async () => {
+  const hosts = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    hosts.push(parsed.hostname);
+    if (parsed.hostname === "puri.li") return json([]);
+    if (parsed.hostname === "www.facebook.com") return new Response("Bad Request", { status: 400 });
+    if (parsed.hostname === "m.facebook.com") {
+      return new Response(
+        '<html><a href="https://m.facebook.com/groups/iraq-engineers/">Iraq Engineers</a></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+      return new Response("<html></html>", { status: 200 });
+    }
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=engineer&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.ok(hosts.includes("m.facebook.com"), hosts.join(", "));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.equal(body.results[0].url, "https://m.facebook.com/groups/iraq-engineers/");
+  } finally { globalThis.fetch = originalFetch; }
+});
