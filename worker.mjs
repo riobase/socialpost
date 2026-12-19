@@ -1555,10 +1555,16 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           url: directUrl,
           snippet: String(item.description || "").slice(0, 600),
         });
-      } else if (!directUrl && puriliTopicMatch) {
-        // Do not fetch unrelated pages simply because Purili returned a URL.
-        // Those page fetches consume Worker subrequests and rarely contain
-        // valid destination links for the requested topic.
+      } else if (!directUrl && (
+        puriliTopicMatch ||
+        /\\b(?:directory|directories|community|communities|alumni)\\b/i.test(
+          String(item.title || "") + " " + sourceUrl + " " + String(item.description || "")
+        )
+      )) {
+        // Topic-relevant pages and clearly identified community directories
+        // may contain the actual Facebook Group link even when the index
+        // omits the topic from the directory's own title/snippet. The source
+        // page fetch remains bounded by contextLimit below.
         sourcePages.push({
           url: sourceUrl,
           title: String(item.title || sourceUrl).slice(0, 240),
@@ -1795,13 +1801,13 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     const providerCandidates = scopedFacebookGroupQuery && directResults.length > 0
       ? ["google"]
       : scopedFacebookGroupQuery
-        ? ["duckduckgo", "google"]
+        ? ["duckduckgo", "google", "jina-google", "searxng"]
         : (isPlatformScopedQuery(query)
           ? ["duckduckgo", "google", "jina-google", "jina-brave", "searxng"]
           : ["duckduckgo", "bing", "google", "jina-google", "jina-brave", "searxng"]);
-    // Facebook group searches already have Purili and scoped Bing. Jina and
-    // public SearXNG add several failing requests (429/challenge/dead instances)
-    // without improving coverage; keep only one DuckDuckGo + one Google probe.
+    // Facebook group searches make one bounded attempt per provider per API
+    // request. diagnostics is shared by every query pass, so the same provider
+    // is not fanned out repeatedly when spelling/location variants are tried.
     const providers = providerCandidates.filter(function (provider) {
       return !expensiveProviderAlreadyTried(provider);
     });
