@@ -1467,38 +1467,63 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
 }
 
 async function fetchUnipileFacebookGroups(keywords, limit, apiKey, accountId) {
-  const url = new URL("https://api.unipile.com/v2/" + encodeURIComponent(accountId) + "/search/groups");
-  url.searchParams.set("limit", String(Math.min(50, Math.max(1, limit))));
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 20000);
-  try {
-    const response = await fetch(url.toString(), {
-      method: "POST",
-      headers: {
-        "accept": "application/json",
-        "content-type": "application/json",
-        "X-API-KEY": apiKey,
-        "user-agent": "smpost-search-api/1.0"
-      },
-      body: JSON.stringify({ keywords: keywords, is_public: true }),
-      signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
-    });
-    if (!response.ok) throw new Error("Unipile returned HTTP " + response.status);
-    const payload = await response.json();
+  const endpoint = "https://api.unipile.com/v2/" + encodeURIComponent(accountId) + "/search/groups";
+  const pageSize = Math.min(50, Math.max(1, limit));
+  const results = [];
+  const seen = new Set();
+  let cursor = "";
+
+  // Facebook can return fewer groups than the requested page size. Follow
+  // next_cursor until the requested limit is reached or the provider is done.
+  for (let page = 0; page < 10 && results.length < limit; page += 1) {
+    const url = new URL(endpoint);
+    url.searchParams.set("limit", String(pageSize));
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let payload;
+    try {
+      const response = await fetch(url.toString(), {
+        method: "POST",
+        headers: {
+          "accept": "application/json",
+          "content-type": "application/json",
+          "X-API-KEY": apiKey,
+          "user-agent": "smpost-search-api/1.0"
+        },
+        body: JSON.stringify({ keywords: keywords, is_public: true }),
+        signal: controller.signal,
+        cf: { cacheTtl: 0, cacheEverything: false }
+      });
+      if (!response.ok) {
+        const detail = (await response.text()).slice(0, 160);
+        throw new Error("Unipile returned HTTP " + response.status + (detail ? ": " + detail : ""));
+      }
+      payload = await response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
+
     const rows = payload && Array.isArray(payload.data) ? payload.data : [];
-    return rows.map(function (item) {
-      return {
+    for (const item of rows) {
+      const profileUrl = String(item && item.profile_url || "").trim();
+      if (!profileUrl || seen.has(profileUrl)) continue;
+      seen.add(profileUrl);
+      results.push({
         title: String(item.name || "Facebook public group").slice(0, 240),
-        url: String(item.profile_url || ""),
+        url: profileUrl,
         snippet: String(item.description || "").slice(0, 600),
         members_count: Number.isFinite(Number(item.members_count)) ? Number(item.members_count) : null,
         membership_status: String(item.membership_status || "")
-      };
-    }).filter(function (item) { return item.url; });
-  } finally {
-    clearTimeout(timeout);
+      });
+      if (results.length >= limit) break;
+    }
+
+    const nextCursor = String(payload && payload.next_cursor || "").trim();
+    if (!nextCursor || nextCursor === cursor || rows.length === 0) break;
+    cursor = nextCursor;
   }
+  return results;
 }
 
 async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env, trustScopedBingResults) {
@@ -1515,43 +1540,50 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       });
   };
 
-  // Unipile performs Facebook group search through a connected Facebook account.
-  // Configure UNIPILE_API_KEY and UNIPILE_ACCOUNT_ID as Cloudflare Worker secrets.
-  if (facebookGroupSearch && env && env.UNIPILE_API_KEY && env.UNIPILE_ACCOUNT_ID) {
-    try {
-      const unipileQuery = String(relevanceQuery || query).trim();
-      const rows = await fetchUnipileFacebookGroups(unipileQuery, limit, env.UNIPILE_API_KEY, env.UNIPILE_ACCOUNT_ID);
-      const accepted = [];
-      for (const item of rows) {
-        const canonical = allowedDestinationUrl(item.url, "facebook", "group");
-        if (!canonical || directSeen.has(canonical)) continue;
-        directSeen.add(canonical);
-        accepted.push({
-          title: item.title, url: canonical, snippet: item.snippet,
-          members_count: item.members_count, membership_status: item.membership_status
+  // Unipile is the account-backed Facebook Groups search source. Run it only
+  // once per discovery request, using the user's topic and location (not the
+  // search-engine site: operator). Its results are more reliable than public SERPs.
+  if (facebookGroupSearch && !expensiveProviderAlreadyTried("Unipile Facebook Groups API")) {
+    if (env && env.UNIPILE_API_KEY && env.UNIPILE_ACCOUNT_ID) {
+      try {
+        const unipileQuery = String(query || "")
+          .replace(/^\\s*site:facebook\\.com\\/groups\\s*/i, "")
+          .trim() || String(relevanceQuery || "").trim();
+        const rows = await fetchUnipileFacebookGroups(unipileQuery, limit, env.UNIPILE_API_KEY, env.UNIPILE_ACCOUNT_ID);
+        const accepted = [];
+        for (const item of rows) {
+          const canonical = allowedDestinationUrl(item.url, "facebook", "group");
+          if (!canonical || directSeen.has(canonical)) continue;
+          directSeen.add(canonical);
+          accepted.push({
+            title: item.title, url: canonical, snippet: item.snippet,
+            members_count: item.members_count, membership_status: item.membership_status
+          });
+        }
+        if (Array.isArray(diagnostics)) diagnostics.push({
+          provider: "Unipile Facebook Groups API", status: "ok", result_count: accepted.length,
+          samples: accepted.slice(0, 5).map(function (item) {
+            return { title: item.title, url: item.url, snippet: item.snippet };
+          })
+        });
+        directResults.push.apply(directResults, accepted);
+        // Return account-backed matches as-is rather than padding them with
+        // unrelated search-engine results when the connected account finds few groups.
+        if (directResults.length) return directResults.slice(0, limit);
+      } catch (error) {
+        if (Array.isArray(diagnostics)) diagnostics.push({
+          provider: "Unipile Facebook Groups API", status: "error", result_count: 0,
+          detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 200)
         });
       }
-      if (Array.isArray(diagnostics)) diagnostics.push({
-        provider: "Unipile Facebook Groups API", status: "ok", result_count: accepted.length,
-        samples: accepted.slice(0, 5).map(function (item) {
-          return { title: item.title, url: item.url, snippet: item.snippet };
-        })
-      });
-      directResults.push.apply(directResults, accepted);
-      if (directResults.length >= limit) return directResults.slice(0, limit);
-    } catch (error) {
-      if (Array.isArray(diagnostics)) diagnostics.push({
-        provider: "Unipile Facebook Groups API", status: "error", result_count: 0,
-        detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 160)
+    } else if (Array.isArray(diagnostics)) {
+      diagnostics.push({
+        provider: "Unipile Facebook Groups API",
+        status: "unconfigured",
+        result_count: 0,
+        detail: "Connect a Facebook account through Unipile, then set UNIPILE_API_KEY and UNIPILE_ACCOUNT_ID as Cloudflare Worker secrets. Public indexes alone may not return Facebook groups."
       });
     }
-  } else if (facebookGroupSearch && !(env && env.BRAVE_API_KEY) && Array.isArray(diagnostics)) {
-    diagnostics.push({
-      provider: "Unipile Facebook Groups API",
-      status: "unconfigured",
-      result_count: 0,
-      detail: "Connect a Facebook account through Unipile, then set UNIPILE_API_KEY and UNIPILE_ACCOUNT_ID as Cloudflare Worker secrets. Without this connection, indexed web search may return no Facebook groups."
-    });
   }
 
   // Prefer a supported search API over scraping SERP HTML. The key is a
@@ -2620,7 +2652,8 @@ export default {
         service: "smpost-search-api",
         search_configured: true,
         brave_api_configured: !!(env && env.BRAVE_API_KEY),
-        search_provider: "Purili, Bing, DuckDuckGo and other public indexes; no API key required",
+        unipile_facebook_group_search_configured: !!(env && env.UNIPILE_API_KEY && env.UNIPILE_ACCOUNT_ID),
+        search_provider: "Public indexes, with optional account-backed Facebook Groups search through Unipile",
         scheduler_configured: !!(env && env.SCHEDULE_QUEUE),
         scheduler_auth: "browser-scoped private tokens",
         scheduler_interval: "persistent Durable Object alarm at the next scheduled time",
@@ -2634,17 +2667,17 @@ export default {
           const probeQuery = String(url.searchParams.get("q") || "OpenAI").trim().slice(0, 100);
           const probePlatform = String(url.searchParams.get("platform") || "other").toLowerCase();
           const probeType = String(url.searchParams.get("type") || "other").toLowerCase();
-          const probeHints = {
-            "facebook:group": "Facebook public groups",
-            "instagram:profile": "Instagram accounts",
-            "tiktok:profile": "TikTok creators",
-            "telegram:group": "Telegram groups",
-            "x:profile": "X Twitter profiles",
-            "linkedin:page": "LinkedIn company pages"
-          };
-          const hint = probeHints[probePlatform + ":" + probeType] || "";
-          const rawQuery = String(url.searchParams.get("raw_query") || (probeQuery + " " + hint).trim()).trim().slice(0, 180);
-          const rawProbeResults = await searchPublicWeb(rawQuery, 10, "other", "other", probeQuery, [], true, env);
+          const probeLocation = String(url.searchParams.get("location") || "").trim().slice(0, 120);
+          const supportedProbe = Object.prototype.hasOwnProperty.call(SEARCH_SCOPES, probePlatform + ":" + probeType);
+          const effectivePlatform = supportedProbe ? probePlatform : "other";
+          const effectiveType = supportedProbe ? probeType : "other";
+          const probeScope = SEARCH_SCOPES[effectivePlatform + ":" + effectiveType] || "";
+          const defaultProbeQuery = [probeScope, probeQuery, probeLocation].filter(Boolean).join(" ").trim();
+          const rawQuery = String(url.searchParams.get("raw_query") || defaultProbeQuery).trim().slice(0, 180);
+          const probeDiagnostics = [];
+          const rawProbeResults = await searchPublicWeb(
+            rawQuery, 10, effectivePlatform, effectiveType, probeQuery, probeDiagnostics, true, env, true
+          );
           const acceptedProbeResults = rawProbeResults.map(function (item) {
             const acceptedUrl = allowedDestinationUrl(item.url, probePlatform, probeType);
             return {
@@ -2658,9 +2691,11 @@ export default {
             ok: rawProbeResults.length > 0,
             query: probeQuery,
             raw_query: rawQuery,
-            platform: probePlatform,
-            type: probeType,
+            platform: effectivePlatform,
+            type: effectiveType,
+            location: probeLocation,
             raw_result_count: rawProbeResults.length,
+            source_diagnostics: summarizeSearchSources(probeDiagnostics),
             accepted_result_count: acceptedProbeResults.length,
             raw_samples: rawProbeResults.slice(0, 8).map(function (item) {
               return { title: item.title, url: item.url, domain: new URL(item.url).hostname };
