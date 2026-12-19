@@ -1557,7 +1557,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         });
       } else if (!directUrl && (
         puriliTopicMatch ||
-        /\\b(?:directory|directories|community|communities|alumni)\\b/i.test(
+        /\b(?:directory|directories|community|communities|alumni)\b/i.test(
           String(item.title || "") + " " + sourceUrl + " " + String(item.description || "")
         )
       )) {
