@@ -359,16 +359,13 @@ function searchModeChanged(){
 function providerStatusText(source){
  if(!source||!Array.isArray(source.providers)||!source.providers.length)return 'provider details unavailable';
  return source.providers.map(function(p){
-  var state=p.successful_calls?'available, '+Number(p.raw_results||0)+' raw result(s)':'unavailable';
-  if(!p.successful_calls&&p.last_error)state+=' ('+p.last_error+')';
-  var sample=Array.isArray(p.samples)&&p.samples.length?p.samples[0]:null;
-  if(sample){
-   var title=String(sample.title||'').trim().slice(0,55),destination=String(sample.url||'');
-   try{var parsed=new URL(destination);destination=parsed.hostname+parsed.pathname.slice(0,48)}catch(e){destination=destination.slice(0,90)}
-   state+='; sample: '+(title?title+' → ':'')+destination;
-  }
+  var state;
+  if(p.unconfigured)state='not configured';
+  else if(p.successful_calls)state='request succeeded; '+Number(p.raw_results||0)+' raw page(s), not necessarily relevant matches';
+  else state='request failed';
+  if(p.last_error)state+=' ('+p.last_error+')';
   return p.provider+': '+state;
- }).join(', ');
+ }).join('; ');
 }
 function fetchSearchWithTimeout(url,options,timeoutMs){
  var controller=new AbortController(),timer;
