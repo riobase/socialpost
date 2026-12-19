@@ -1472,15 +1472,10 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   const sourceSeen = new Set();
   const directResults = [];
   const directSeen = new Set();
-  const providerWasAttempted = function (name) {
-    return Array.isArray(diagnostics) && diagnostics.some(function (attempt) {
-      return String(attempt.provider || "").toLowerCase() === String(name || "").toLowerCase();
-    });
-  };
 
   // Prefer a supported search API over scraping SERP HTML. The key is a
   // Cloudflare Worker secret (BRAVE_API_KEY), never a browser or repository value.
-  if (env && env.BRAVE_API_KEY && !providerWasAttempted("Brave Search API")) {
+  if (env && env.BRAVE_API_KEY) {
     try {
       const braveResults = await fetchBraveSearch(query, limit, env.BRAVE_API_KEY);
       if (Array.isArray(diagnostics)) diagnostics.push({
@@ -1521,7 +1516,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     ? Math.min(6, Math.max(1, Math.ceil(limit / 40)))
     : limit > 25 ? 2 : 1;
 
-  for (let page = 1; !providerWasAttempted("Purili") && page <= maxPages && sourcePages.length < limit; page++) {
+  for (let page = 1; page <= maxPages && sourcePages.length < limit; page++) {
     let payload;
     try {
       payload = await fetchPuriliPage(query, page);
@@ -1569,7 +1564,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // topic-only Purili lookup to discover indexed directories. Extracted links
   // are still restricted to the requested Facebook group and topic.
   if (allowFallback !== false && platform === "facebook" && targetType === "group" &&
-      isPlatformScopedQuery(query) && directResults.length === 0 && sourcePages.length === 0 && !providerWasAttempted("Purili topic directory search")) {
+      isPlatformScopedQuery(query) && directResults.length === 0 && sourcePages.length === 0) {
     try {
       const directoryPayload = await fetchPuriliPage(relevanceQuery, 1);
       if (Array.isArray(diagnostics)) diagnostics.push({
@@ -1611,7 +1606,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // The first pass is deliberately site-scoped. Run Bing against that exact
   // scoped query too; previously the only Bing request happened on a later,
   // unscoped retry, which returned generic topic pages instead of destinations.
-  if (allowFallback !== false && !providerWasAttempted("Bing scoped search") &&
+  if (allowFallback !== false &&
       (isPlatformScopedQuery(query) || (platform === "facebook" && targetType === "group"))) {
     try {
       const scopedBingResults = await fetchFallbackSearchPage("bing", query);
@@ -1655,7 +1650,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // high-ranking directory result. Bing often indexes a directory page rather
   // than the Facebook group URL itself, so returning here loses valid groups.
 
-  if (allowFallback !== false && directResults.length < limit && platform !== "other" && isPlatformScopedQuery(query) && !(platform === "facebook" && targetType === "group")) {
+  if (allowFallback !== false && directResults.length < limit && platform !== "other" && isPlatformScopedQuery(query)) {
     const nicheResults = await fetchNicheDirectoryResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
     for (const item of nicheResults) {
       if (directSeen.has(item.url)) continue;
@@ -1786,14 +1781,11 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     // Public search engines often return directory/article pages rather than
     // the social destination URL itself. Inspect a small number of relevant
     // pages and extract only links matching the requested network and type.
-    const providerCandidates = scopedFacebookGroupQuery && directResults.length > 0
+    const providers = scopedFacebookGroupQuery && directResults.length > 0
       ? ["google"]
       : (isPlatformScopedQuery(query)
         ? ["duckduckgo", "google", "jina-google", "jina-brave", "searxng"]
         : ["duckduckgo", "bing", "google", "jina-google", "jina-brave", "searxng"]);
-    const providers = providerCandidates.filter(function (provider) {
-      return !providerWasAttempted(provider);
-    });
     const fallbackDirectoryPages = [];
     const fallbackDirectorySeen = new Set();
     for (const provider of providers) {
@@ -1868,7 +1860,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
   if (allowFallback !== false && directResults.length < limit && platform === "facebook" && targetType === "group" &&
-      !providerWasAttempted("Reddit") && (!scopedFacebookGroupQuery || directResults.length === 0)) {
+      (!scopedFacebookGroupQuery || directResults.length === 0)) {
     const redditResults = await fetchRedditDestinationResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
     for (const item of redditResults) {
       if (directSeen.has(item.url)) continue;
@@ -1878,7 +1870,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
   if (allowFallback !== false && directResults.length < limit && platform === "facebook" &&
-      !providerWasAttempted("Facebook public search") && (!scopedFacebookGroupQuery || directResults.length === 0)) {
+      (!scopedFacebookGroupQuery || directResults.length === 0)) {
     const facebookResults = await fetchFacebookPublicGroups(relevanceQuery, limit - directResults.length, diagnostics);
     for (const item of facebookResults) {
       if (directSeen.has(item.url)) continue;
