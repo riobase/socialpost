@@ -1545,6 +1545,13 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         detail: String(error && error.message ? error.message : "Unipile search failed").slice(0, 160)
       });
     }
+  } else if (facebookGroupSearch && Array.isArray(diagnostics)) {
+    diagnostics.push({
+      provider: "Unipile Facebook Groups API",
+      status: "unconfigured",
+      result_count: 0,
+      detail: "Connect a Facebook account through Unipile, then set UNIPILE_API_KEY and UNIPILE_ACCOUNT_ID as Cloudflare Worker secrets. Without this connection, indexed web search may return no Facebook groups."
+    });
   }
 
   // Prefer a supported search API over scraping SERP HTML. The key is a
@@ -1978,11 +1985,14 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 function summarizeSearchSources(attempts) {
   const providers = new Map();
   for (const attempt of (Array.isArray(attempts) ? attempts : [])) {
-    const current = providers.get(attempt.provider) || { provider: attempt.provider, successful_calls: 0, failed_calls: 0, raw_results: 0, last_error: "", samples: [] };
+    const current = providers.get(attempt.provider) || { provider: attempt.provider, successful_calls: 0, failed_calls: 0, unconfigured: false, raw_results: 0, last_error: "", samples: [] };
     if (attempt.status === "ok") {
       current.successful_calls += 1;
       current.raw_results += Number(attempt.result_count || 0);
       if (Array.isArray(attempt.samples)) current.samples = current.samples.concat(attempt.samples).slice(0, 8);
+    } else if (attempt.status === "unconfigured") {
+      current.unconfigured = true;
+      current.last_error = String(attempt.detail || "Provider is not configured").slice(0, 240);
     } else {
       current.failed_calls += 1;
       current.last_error = String(attempt.detail || "Provider request failed").slice(0, 160);
@@ -1993,6 +2003,7 @@ function summarizeSearchSources(attempts) {
   return {
     available_count: summary.filter(function (item) { return item.successful_calls > 0; }).length,
     failed_count: summary.filter(function (item) { return item.failed_calls > 0 && item.successful_calls === 0; }).length,
+    unconfigured_count: summary.filter(function (item) { return item.unconfigured; }).length,
     providers: summary
   };
 }
