@@ -1731,7 +1731,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // when those indexed sources produce no usable group links.
   const scopedFacebookGroupQuery =
     platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query);
-  if (allowFallback !== false && directResults.length < limit && !scopedFacebookGroupQuery) {
+  if (allowFallback !== false && directResults.length < limit && (!scopedFacebookGroupQuery || directResults.length === 0)) {
     // Public search engines often return directory/article pages rather than
     // the social destination URL itself. Inspect a small number of relevant
     // pages and extract only links matching the requested network and type.
