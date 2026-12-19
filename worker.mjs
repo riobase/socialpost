@@ -400,7 +400,7 @@ function allowedDestinationUrl(value, platform, targetType) {
   } catch (_) {
     return "";
   }
-  if (platform === "facebook" && /^(?:m|mbasic)\.facebook\.com$/i.test(parsed.hostname)) parsed.hostname = "www.facebook.com";
+  if (platform === "facebook" && /^(?:(?:www|m|mbasic)\.)?facebook\.com$/i.test(parsed.hostname)) parsed.hostname = "www.facebook.com";
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (parsed.protocol !== "https:" || !host || parsed.username || parsed.password) return "";
 
