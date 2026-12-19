@@ -1560,6 +1560,49 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     if (payload.hasNext !== true || payload.results.length === 0) break;
   }
 
+  // If the scoped index finds no direct group and no directory page, run one
+  // topic-only Purili lookup to discover indexed directories. Extracted links
+  // are still restricted to the requested Facebook group and topic.
+  if (allowFallback !== false && platform === "facebook" && targetType === "group" &&
+      isPlatformScopedQuery(query) && directResults.length < limit && sourcePages.length === 0) {
+    try {
+      const directoryPayload = await fetchPuriliPage(relevanceQuery, 1);
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Purili topic directory search", status: "ok",
+        result_count: directoryPayload.results.length,
+        samples: directoryPayload.results.slice(0, 5).map(function (item) {
+          return { title: String(item.title || "").slice(0, 180), url: String(item.url || "").slice(0, 300), snippet: String(item.description || "").slice(0, 240) };
+        })
+      });
+      for (const item of directoryPayload.results) {
+        const sourceUrl = String(item && item.url || "").trim();
+        if (!sourceUrl || sourceSeen.has(sourceUrl) ||
+            !topicMatches(relevanceQuery, item.title || sourceUrl, item.description)) continue;
+        sourceSeen.add(sourceUrl);
+        const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
+        if (canonical) {
+          if (!directSeen.has(canonical)) {
+            directSeen.add(canonical);
+            directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.description || "").slice(0, 600) });
+          }
+        } else {
+          const safeUrl = safePublicDirectoryUrl(sourceUrl);
+          if (safeUrl) sourcePages.push({
+            url: safeUrl,
+            title: String(item.title || safeUrl).slice(0, 240),
+            description: String(item.description || "").slice(0, 600)
+          });
+        }
+        if (directResults.length >= limit || sourcePages.length >= limit) break;
+      }
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Purili topic directory search", status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "Directory search failed").slice(0, 160)
+      });
+    }
+  }
+
   // The first pass is deliberately site-scoped. Run Bing against that exact
   // scoped query too; previously the only Bing request happened on a later,
   // unscoped retry, which returned generic topic pages instead of destinations.
@@ -1731,13 +1774,18 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // when those indexed sources produce no usable group links.
   const scopedFacebookGroupQuery =
     platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query);
-  if (allowFallback !== false && directResults.length < limit && (!scopedFacebookGroupQuery || directResults.length === 0)) {
+  const googleFallbackAlreadyTried = Array.isArray(diagnostics) &&
+    diagnostics.some(function (attempt) { return /^google$/i.test(attempt.provider); });
+  if (allowFallback !== false && directResults.length < limit &&
+      (!scopedFacebookGroupQuery || directResults.length === 0 || !googleFallbackAlreadyTried)) {
     // Public search engines often return directory/article pages rather than
     // the social destination URL itself. Inspect a small number of relevant
     // pages and extract only links matching the requested network and type.
-    const providers = isPlatformScopedQuery(query)
-      ? ["duckduckgo", "google", "jina-google", "jina-brave", "searxng"]
-      : ["duckduckgo", "bing", "google", "jina-google", "jina-brave", "searxng"];
+    const providers = scopedFacebookGroupQuery && directResults.length > 0
+      ? ["google"]
+      : (isPlatformScopedQuery(query)
+        ? ["duckduckgo", "google", "jina-google", "jina-brave", "searxng"]
+        : ["duckduckgo", "bing", "google", "jina-google", "jina-brave", "searxng"]);
     const fallbackDirectoryPages = [];
     const fallbackDirectorySeen = new Set();
     for (const provider of providers) {
