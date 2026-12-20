@@ -1792,7 +1792,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // FreeSerp is an independent full-web index with a keyless JSON endpoint.
   // Use it for Facebook Groups before scraping more fragile SERP HTML providers.
   // Its page-level index is important: if it falls back to site profiles, reject it.
-  if (allowFallback !== false && facebookGroupSearch &&
+  if (allowFallback !== false && facebookGroupSearch && directResults.length === 0 &&
       !expensiveProviderAlreadyTried("FreeSerp search")) {
     try {
       const freeSerpResults = await fetchFreeSerpSearchPage(query);
