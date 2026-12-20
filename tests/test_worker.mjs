@@ -1747,7 +1747,7 @@ test("Arabic divorced-women Facebook group search expands spelling and plural va
     if (parsed.hostname === "www.bing.com") {
       const q = parsed.searchParams.get("q") || "";
       bingQueries.push(q);
-      if (q.startsWith("site:facebook.com/groups") && /\\bOR\\b/.test(q) &&
+      if (q.startsWith("site:facebook.com/groups") && /\bOR\b/.test(q) &&
           q.includes('"مطلقه"') && q.includes('"مطلقات"')) {
         return new Response('<rss version="2.0"><channel><item><title>مجموعة مطلقات العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>', {
           status: 200, headers: { "content-type": "application/rss+xml" }
