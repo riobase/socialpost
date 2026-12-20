@@ -1376,10 +1376,20 @@ async function fetchFallbackSearchPage(provider, query) {
   }
 }
 
-async function fetchFreeSerpSearchPage(query) {
+async function fetchFreeSerpSearchPage(query, topicQuery) {
+  const scopedQuery = String(query || "").trim().slice(0, 480);
+  const naturalQuery = scopedQuery
+    .replace(/^\s*site:facebook\.com\/groups\b/i, "")
+    .trim();
+  const languageQuery = String(topicQuery || naturalQuery).trim();
+  const groupTerms = /[\u0600-\u06FF]/u.test(languageQuery)
+    ? "مجموعات فيسبوك"
+    : "Facebook groups";
+  const searchQuery = [naturalQuery, groupTerms].filter(Boolean).join(" ").slice(0, 480);
   const url = new URL("https://freeserp.ai/api.php");
   url.searchParams.set("index", "web");
-  url.searchParams.set("q", String(query || "").trim().slice(0, 480));
+  url.searchParams.set("q", searchQuery);
+  if (/[\u0600-\u06FF]/u.test(languageQuery)) url.searchParams.set("lang", "ar");
   url.searchParams.set("size", "50");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -1660,7 +1670,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           });
         }
         if (Array.isArray(diagnostics)) diagnostics.push({
-          provider: "Unipile Facebook Groups API", status: "ok", result_count: accepted.length,
+          provider: "Unipile Facebook Groups API", status: "ok", result_count: accepted.length, accepted_count: accepted.length,
           samples: accepted.slice(0, 5).map(function (item) {
             return { title: item.title, url: item.url, snippet: item.snippet };
           })
@@ -1826,35 +1836,37 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
 
-  // FreeSerp is an independent full-web index with a keyless JSON endpoint.
-  // Use it for Facebook Groups before scraping more fragile SERP HTML providers.
-  // Its page-level index is important: if it falls back to site profiles, reject it.
+  // FreeSerp Global is a keyless full-web index. Its documented query is
+  // full-text search, not a Google SERP parser; the fetcher removes the
+  // unsupported site: operator and asks for Arabic-language pages when apt.
   if (allowFallback !== false && facebookGroupSearch && directResults.length === 0 &&
       !expensiveProviderAlreadyTried("FreeSerp search")) {
     try {
-      const freeSerpResults = await fetchFreeSerpSearchPage(query);
-      if (Array.isArray(diagnostics)) diagnostics.push({
-        provider: "FreeSerp search", status: "ok", result_count: freeSerpResults.length,
-        samples: freeSerpResults.slice(0, 5).map(function (item) {
-          return { title: item.title, url: item.url.slice(0, 300), snippet: item.snippet.slice(0, 240) };
-        })
-      });
-      const exactScopedIndexMatch = !!trustScopedBingResults && isPlatformScopedQuery(query);
+      const freeSerpResults = await fetchFreeSerpSearchPage(query, relevanceQuery);
+      let acceptedFreeSerpCount = 0;
       for (const item of freeSerpResults) {
         const canonical = allowedDestinationUrl(item.url, platform, targetType);
-        if (canonical &&
-            (topicMatches(relevanceQuery, item.title, item.snippet) || exactScopedIndexMatch) &&
+        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) &&
             !directSeen.has(canonical)) {
           directSeen.add(canonical);
+          acceptedFreeSerpCount++;
           directResults.push({
             title: item.title || canonical,
             url: canonical,
-            snippet: item.snippet,
-            _exact_scoped_index_match: exactScopedIndexMatch
+            snippet: item.snippet
           });
         }
         if (directResults.length >= limit) break;
       }
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "FreeSerp search",
+        status: "ok",
+        result_count: freeSerpResults.length,
+        accepted_count: acceptedFreeSerpCount,
+        samples: freeSerpResults.slice(0, 5).map(function (item) {
+          return { title: item.title, url: item.url.slice(0, 300), snippet: item.snippet.slice(0, 240) };
+        })
+      });
     } catch (error) {
       if (Array.isArray(diagnostics)) diagnostics.push({
         provider: "FreeSerp search", status: "error", result_count: 0,
@@ -2154,10 +2166,14 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 function summarizeSearchSources(attempts) {
   const providers = new Map();
   for (const attempt of (Array.isArray(attempts) ? attempts : [])) {
-    const current = providers.get(attempt.provider) || { provider: attempt.provider, successful_calls: 0, failed_calls: 0, unconfigured: false, raw_results: 0, last_error: "", samples: [] };
+    const current = providers.get(attempt.provider) || { provider: attempt.provider, successful_calls: 0, failed_calls: 0, unconfigured: false, raw_results: 0, accepted_results: 0, verified_results_known: false, last_error: "", samples: [] };
     if (attempt.status === "ok") {
       current.successful_calls += 1;
       current.raw_results += Number(attempt.result_count || 0);
+      if (Object.prototype.hasOwnProperty.call(attempt, "accepted_count")) {
+        current.verified_results_known = true;
+        current.accepted_results += Number(attempt.accepted_count || 0);
+      }
       if (Array.isArray(attempt.samples)) current.samples = current.samples.concat(attempt.samples).slice(0, 8);
     } else if (attempt.status === "unconfigured") {
       current.unconfigured = true;

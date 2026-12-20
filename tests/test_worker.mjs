@@ -2264,9 +2264,12 @@ test("Facebook group search uses FreeSerp's full-web index for scoped public gro
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
     if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
       assert.equal(parsed.searchParams.get("index"), "web");
-      assert.match(parsed.searchParams.get("q") || "", /site:facebook\.com\/groups/i);
-      assert.match(parsed.searchParams.get("q") || "", /engineer/i);
-      assert.match(parsed.searchParams.get("q") || "", /Iraq/i);
+      const freeSerpQuery = parsed.searchParams.get("q") || "";
+      assert.doesNotMatch(freeSerpQuery, /site:/i);
+      assert.match(freeSerpQuery, /engineer/i);
+      assert.match(freeSerpQuery, /Iraq/i);
+      assert.match(freeSerpQuery, /Facebook groups/i);
+      assert.equal(parsed.searchParams.get("lang"), null);
       return new Response(JSON.stringify({
         ok: true, index: "web", results: [
           { title: "Iraq Engineers", url: "https://www.facebook.com/groups/iraq-engineers/", snippet: "Public discussion community" },
@@ -2351,4 +2354,62 @@ test("FreeSerp site-profile fallback is rejected as a Facebook group source", as
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("Arabic Facebook group discovery queries FreeSerp in Arabic and accepts only relevant group URLs", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+      const query = parsed.searchParams.get("q") || "";
+      assert.equal(parsed.searchParams.get("index"), "web");
+      assert.equal(parsed.searchParams.get("lang"), "ar");
+      assert.doesNotMatch(query, /site:/i);
+      assert.match(query, /مطلقة/);
+      assert.match(query, /العراق/);
+      assert.match(query, /مجموعات فيسبوك/);
+      return new Response(JSON.stringify({
+        ok: true, index: "web", results: [
+          {
+            title: "WhatsApp Business Platform Pricing | Meta",
+            url: "https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/",
+            snippet: "Pricing for WhatsApp Business Platform."
+          },
+          {
+            title: "مجموعة الطبخ في العراق",
+            url: "https://www.facebook.com/groups/iraq-cooking/",
+            snippet: "وصفات وطبخ عراقي."
+          },
+          {
+            title: "مجموعة مطلقة العراق",
+            url: "https://www.facebook.com/groups/iraq-divorced-women/",
+            snippet: "مجموعة نسائية للمطلقات في العراق."
+          }
+        ]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") {
+      return new Response("not found", { status: 404 });
+    }
+    return new Response("provider unavailable", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "مطلقة", location: "العراق", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-divorced-women/");
+    const source = body.search_sources.providers.find((item) => item.provider === "FreeSerp search");
+    assert.equal(source.raw_results, 3);
+    assert.equal(source.accepted_results, 1);
+    assert.equal(source.verified_results_known, true);
+  } finally { globalThis.fetch = originalFetch; }
 });

@@ -361,7 +361,11 @@ function providerStatusText(source){
  return source.providers.map(function(p){
   var state;
   if(p.unconfigured)state='not configured';
-  else if(p.successful_calls)state='returned '+Number(p.raw_results||0)+' candidate page(s); these are not verified Facebook groups';
+  else if(p.successful_calls){
+   state='returned '+Number(p.raw_results||0)+' candidate page(s)';
+   if(p.verified_results_known)state+='; '+Number(p.accepted_results||0)+' verified destination(s)';
+   else state+='; candidates are not verified Facebook groups';
+  }
   else state='request failed';
   if(p.last_error)state+=' ('+p.last_error+')';
   return p.provider+': '+state;
