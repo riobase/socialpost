@@ -483,10 +483,15 @@ function browserSearchFallback(query,location,rows,reason){
    var fbq=encodeURIComponent([query,searchLocation].filter(Boolean).join(' '));
    links.push('<a href="https://www.facebook.com/search/groups/?q='+fbq+'" target="_blank" rel="noopener">Facebook Groups</a>');
   }
-  if(arabic&&searchLocation){
+  if(arabic){
+   // Always offer an unrestricted Arabic query. A saved or previously entered
+   // location must never hide groups indexed without geographic metadata.
    var broadEncoded=encodeURIComponent([scope,searchTopic].filter(Boolean).join(' ').trim());
-   links.push('<a href="https://www.google.com/search?q='+broadEncoded+'&hl=ar" target="_blank" rel="noopener">Google (without location)</a>');
-   links.push('<a href="https://www.bing.com/search?q='+broadEncoded+'&setlang=ar" target="_blank" rel="noopener">Bing (without location)</a>');
+   links.push('<a href="https://www.google.com/search?q='+broadEncoded+'&hl=ar" target="_blank" rel="noopener">Google (Arabic, no location)</a>');
+   links.push('<a href="https://www.bing.com/search?q='+broadEncoded+'&setlang=ar" target="_blank" rel="noopener">Bing (Arabic, no location)</a>');
+   if(row.platform==='facebook'&&row.type==='group'){
+    links.push('<a href="https://www.facebook.com/search/groups/?q='+encodeURIComponent(query)+'" target="_blank" rel="noopener">Facebook Groups (no location)</a>');
+   }
   }
   return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
  }).join('');
