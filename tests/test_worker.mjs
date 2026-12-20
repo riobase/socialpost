@@ -1786,6 +1786,10 @@ test("Arabic divorced-women discovery rejects adult spam pages returned by Puril
         title: "مطلقة مغربية مع برهوش 18 عام تتحوا معاه",
         url: "https://pornotop.biz/view/41430",
         description: "محتوى جنسي للبالغين"
+      }, {
+        title: "Spy Cam Bhabhi Bath free hindi pussy fuck",
+        url: "https://indianpornfree.com/spy-cam-bhabhi/",
+        description: "Adult video"
       }]);
     }
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/context") {
