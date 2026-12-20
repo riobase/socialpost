@@ -510,10 +510,10 @@ function xmlTagValue(source, tag) {
 
 function extractRssResults(xml) {
   const source = String(xml || "");
-  if (!/<rss\\b/i.test(source) && !/<channel\\b/i.test(source)) {
+  if (!/<rss\b/i.test(source) && !/<channel\b/i.test(source)) {
     throw new Error("Bing RSS returned an invalid feed instead of search results");
   }
-  return Array.from(source.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item\\s*>/gi))
+  return Array.from(source.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item\s*>/gi))
     .map(function (match) {
       const item = match[1];
       return {
