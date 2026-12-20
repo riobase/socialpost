@@ -8,6 +8,17 @@ const json = (results, extra = {}) => new Response(JSON.stringify({
   results, hasNext: false, total: results.length, ...extra
 }), { status: 200, headers: { "content-type": "application/json" } });
 
+test("Bing RSS parser ignores Bing-owned infrastructure URLs", async () => {
+  const xml = '<rss version="2.0"><channel>' +
+    '<item><title>Bing</title><link>https://www.bing.com/version</link><description>Generic feed</description></item>' +
+    '<item><title>Group</title><link>https://www.facebook.com/groups/example/</link><description>Public group</description></item>' +
+    '</channel></rss>';
+  const response = await worker.fetch(new Request("https://worker.example/api/discover?q=education&platform=facebook&type=group&limit=5", origin));
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.doesNotMatch(JSON.stringify(body.results), /bing\\.com\\/version/i);
+});
+
 test("status reports Purili as the public search provider and preserves CORS", async () => {
   const r = await worker.fetch(new Request("https://worker.example/api/status", origin));
   const b = await r.json();
