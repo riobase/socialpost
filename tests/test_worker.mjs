@@ -2106,3 +2106,100 @@ test("Facebook group search retries mobile public search after desktop HTTP 400"
     assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-engineers/");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("Facebook group search uses FreeSerp's full-web index for scoped public group URLs", async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    calls.push(parsed);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+      assert.equal(parsed.searchParams.get("index"), "web");
+      assert.match(parsed.searchParams.get("q") || "", /site:facebook\.com\/groups/i);
+      assert.match(parsed.searchParams.get("q") || "", /engineer/i);
+      assert.match(parsed.searchParams.get("q") || "", /Iraq/i);
+      return new Response(JSON.stringify({
+        ok: true, index: "web", results: [
+          { title: "Iraq Engineers", url: "https://www.facebook.com/groups/iraq-engineers/", snippet: "Public discussion community" },
+          { title: "Engineers in Iraq", url: "https://www.facebook.com/groups/engineers-iraq/", snippet: "Members share engineering knowledge" },
+          { title: "Civil Engineers Iraq", url: "https://www.facebook.com/groups/civil-engineers-iraq/", snippet: "Civil engineering community in Iraq" }
+        ]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") {
+        return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+      }
+      return new Response("<html></html>", { status: 200 });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") return new Response("captcha", { status: 503 });
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") {
+      return new Response("not found", { status: 404 });
+    }
+    if (parsed.hostname.endsWith(".facebook.com") || parsed.hostname === "facebook.com") {
+      return new Response("Bad Request", { status: 400 });
+    }
+    if (parsed.hostname === "r.jina.ai" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "search.jeremyh.xyz" || parsed.hostname === "shrt.win" ||
+        parsed.hostname === "searx.ononoki.org" || parsed.hostname === "search.brave.com") {
+      return new Response("blocked", { status: 429 });
+    }
+    throw new Error("Unexpected provider " + parsed.hostname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=engineer&location=Iraq&platform=facebook&type=group&limit=1",
+      origin
+    ));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-engineers/");
+    assert.ok(calls.some(url => url.hostname === "freeserp.ai"), "FreeSerp must be attempted");
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "FreeSerp search" && provider.raw_results === 3
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("FreeSerp site-profile fallback is rejected as a Facebook group source", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+      return new Response(JSON.stringify({
+        ok: true, index: "sites", engine_fallback: true,
+        results: [{ title: "Iraq Engineers", url: "https://www.facebook.com/groups/iraq-engineers/", snippet: "Fallback profile" }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (parsed.hostname === "www.bing.com") {
+      if (parsed.searchParams.get("format") === "rss") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+      return new Response("<html></html>", { status: 200 });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") return new Response("captcha", { status: 503 });
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") return new Response("not found", { status: 404 });
+    if (parsed.hostname.endsWith(".facebook.com") || parsed.hostname === "facebook.com") return new Response("Bad Request", { status: 400 });
+    if (parsed.hostname === "r.jina.ai" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "search.jeremyh.xyz" || parsed.hostname === "shrt.win" ||
+        parsed.hostname === "searx.ononoki.org" || parsed.hostname === "search.brave.com") return new Response("blocked", { status: 429 });
+    throw new Error("Unexpected provider " + parsed.hostname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=engineer&location=Iraq&platform=facebook&type=group&limit=5",
+      origin
+    ));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 0, JSON.stringify(body.results));
+    assert.ok(body.search_sources.providers.some(provider =>
+      provider.provider === "FreeSerp search" &&
+      provider.failed_calls > 0 &&
+      /fell back to site profiles/i.test(provider.last_error)
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

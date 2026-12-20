@@ -1341,6 +1341,44 @@ async function fetchFallbackSearchPage(provider, query) {
   }
 }
 
+async function fetchFreeSerpSearchPage(query) {
+  const url = new URL("https://freeserp.ai/api.php");
+  url.searchParams.set("index", "web");
+  url.searchParams.set("q", String(query || "").trim().slice(0, 480));
+  url.searchParams.set("size", "50");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(url.toString(), {
+      headers: {
+        "accept": "application/json",
+        "user-agent": "smpost-search-api/1.0 (public social destination discovery)"
+      },
+      signal: controller.signal,
+      cf: { cacheTtl: 30, cacheEverything: true }
+    });
+    if (!response.ok) throw new Error("FreeSerp returned HTTP " + response.status);
+    const payload = await response.json();
+    // FreeSerp can serve its site-profile index when the full-web engine is down.
+    // Site profiles are not page results and must never be trusted as Facebook groups.
+    if (payload && payload.engine_fallback === true) {
+      throw new Error("FreeSerp Global is unavailable; response fell back to site profiles");
+    }
+    if (!payload || payload.index !== "web" || !Array.isArray(payload.results)) {
+      throw new Error("FreeSerp returned an unexpected response");
+    }
+    return payload.results.map(function (item) {
+      return {
+        title: String(item && item.title || "").slice(0, 240),
+        url: String(item && item.url || "").trim(),
+        snippet: String(item && item.snippet || "").slice(0, 600)
+      };
+    }).filter(function (item) { return !!item.url; });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function fetchRedditDestinationResults(query, platform, targetType, limit, diagnostics) {
   const labels = {
     facebook: "Facebook groups", instagram: "Instagram accounts", tiktok: "TikTok creators",
@@ -1747,6 +1785,43 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       if (Array.isArray(diagnostics)) diagnostics.push({
         provider: "Purili topic directory search", status: "error", result_count: 0,
         detail: String(error && error.message ? error.message : "Directory search failed").slice(0, 160)
+      });
+    }
+  }
+
+  // FreeSerp is an independent full-web index with a keyless JSON endpoint.
+  // Use it for Facebook Groups before scraping more fragile SERP HTML providers.
+  // Its page-level index is important: if it falls back to site profiles, reject it.
+  if (allowFallback !== false && facebookGroupSearch &&
+      !expensiveProviderAlreadyTried("FreeSerp search")) {
+    try {
+      const freeSerpResults = await fetchFreeSerpSearchPage(query);
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "FreeSerp search", status: "ok", result_count: freeSerpResults.length,
+        samples: freeSerpResults.slice(0, 5).map(function (item) {
+          return { title: item.title, url: item.url.slice(0, 300), snippet: item.snippet.slice(0, 240) };
+        })
+      });
+      const exactScopedIndexMatch = !!trustScopedBingResults && isPlatformScopedQuery(query);
+      for (const item of freeSerpResults) {
+        const canonical = allowedDestinationUrl(item.url, platform, targetType);
+        if (canonical &&
+            (topicMatches(relevanceQuery, item.title, item.snippet) || exactScopedIndexMatch) &&
+            !directSeen.has(canonical)) {
+          directSeen.add(canonical);
+          directResults.push({
+            title: item.title || canonical,
+            url: canonical,
+            snippet: item.snippet,
+            _exact_scoped_index_match: exactScopedIndexMatch
+          });
+        }
+        if (directResults.length >= limit) break;
+      }
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "FreeSerp search", status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "FreeSerp search failed").slice(0, 180)
       });
     }
   }
