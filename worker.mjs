@@ -582,6 +582,17 @@ async function fetchPuriliContext(sourceUrl) {
   }
 }
 
+function isUnsafeDirectoryCandidate(value, title, description) {
+  let host = "";
+  try { host = new URL(String(value || "")).hostname.toLowerCase(); } catch (_) {}
+  // Search indexes sometimes return adult-content pages for ambiguous Arabic
+  // relationship terms. Never fetch these as community-directory sources.
+  if (/(?:^|\\.)(?:porn|xxx|sex|xvideos|xnxx|redtube| pornotop)(?:\\.|$)/i.test(host) ||
+      host === "pornotop.biz" || host.endsWith(".pornotop.biz")) return true;
+  const text = (String(title || "") + " " + String(description || "")).toLowerCase();
+  return /(?:\\b(?:porn|porno|xxx|sex tape|adult video|nude|nudes|erotic)\\b|اباحي|إباحي|جنس ساخن|افلام جنسيه|أفلام جنسية|18\\s*عام|برهوش)/iu.test(text);
+}
+
 function safePublicDirectoryUrl(value) {
   let parsed;
   try { parsed = new URL(String(value || "")); } catch (_) { return ""; }
@@ -1735,7 +1746,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
     for (const item of payload.results) {
       const sourceUrl = String(item && item.url || "").trim();
-      if (!sourceUrl || sourceSeen.has(sourceUrl)) continue;
+      if (!sourceUrl || sourceSeen.has(sourceUrl) || isUnsafeDirectoryCandidate(sourceUrl, item.title, item.description)) continue;
       sourceSeen.add(sourceUrl);
       const directUrl = allowedDestinationUrl(sourceUrl, platform, targetType);
       // Purili is an independent index but may return broad matches even
@@ -1788,6 +1799,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of directoryPayload.results) {
         const sourceUrl = String(item && item.url || "").trim();
         if (!sourceUrl || sourceSeen.has(sourceUrl) ||
+            isUnsafeDirectoryCandidate(sourceUrl, item.title, item.description) ||
             !topicMatches(relevanceQuery, item.title || sourceUrl, item.description)) continue;
         sourceSeen.add(sourceUrl);
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
