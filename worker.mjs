@@ -1359,13 +1359,7 @@ async function fetchFallbackSearchPage(provider, query) {
     });
     if (!response.ok) throw new Error(provider + " search returned HTTP " + response.status);
     const html = await response.text();
-    const results = provider === "google" ? extractGoogleResults(html) : extractBingResults(html);
-    if (provider === "bing" && /site:facebook\.com\/groups/i.test(String(query || ""))) {
-      return results.filter(function (item) {
-        return !!allowedDestinationUrl(item.url, "facebook", "group");
-      });
-    }
-    return results;
+    return provider === "google" ? extractGoogleResults(html) : extractBingResults(html);
   } finally {
     clearTimeout(timeout);
   }
@@ -3004,8 +2998,11 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       const localizedArabicLocation = isArabicFacebookGroupQuery
         ? arabicSearchLocationVariant(location)
         : "";
+      const locationContainsIraqCity =
+        /نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil|دهوك|duhok|سليمانية|sulaymaniyah/i.test(String(location || ""));
       if (results.length < requestedLimit && localizedArabicLocation &&
-          localizedArabicLocation.toLowerCase() !== String(location).toLowerCase()) {
+          localizedArabicLocation.toLowerCase() !== String(location).toLowerCase() &&
+          !locationContainsIraqCity) {
         await appendPass((scope + " " + (expandedTopic || query) + " " + localizedArabicLocation).trim(), true, false, true);
       }
       // Arabic Facebook-group searches with no user-supplied location often
