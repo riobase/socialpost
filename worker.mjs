@@ -121,6 +121,26 @@ function arabicTopicVariantQuery(query) {
   return "";
 }
 
+function searchLanguageForQuery(query) {
+  return /[\u0600-\u06FF]/u.test(String(query || "")) ? "ar" : "en";
+}
+function searchAcceptLanguage(query) {
+  return searchLanguageForQuery(query) === "ar" ? "ar,en;q=0.9" : "en-US,en;q=0.9";
+}
+function arabicSearchLocationVariant(location) {
+  return String(location || "").trim()
+    .replace(/\b(?:republic\s+of\s+iraq|iraq)\b/gi, "العراق")
+    .replace(/\b(?:al[\s-]+)?najaf\b/gi, "النجف")
+    .replace(/\bbaghdad\b/gi, "بغداد")
+    .replace(/\bkarbala\b/gi, "كربلاء")
+    .replace(/\bbasra\b/gi, "البصرة")
+    .replace(/\bmosul\b/gi, "الموصل")
+    .replace(/\berbil\b/gi, "أربيل")
+    .replace(/\bduhok\b/gi, "دهوك")
+    .replace(/\bsulaymaniyah\b/gi, "السليمانية")
+    .replace(/\s+/g, " ").trim();
+}
+
 function topicTerms(query) {
   const generic = new Set([
     "facebook","instagram","tiktok","telegram","twitter","linkedin","youtube","pinterest","x",
@@ -1138,6 +1158,7 @@ async function fetchSearxSearchPage(query) {
   // Try two independently monitored instances if one blocks the Worker.
   const instances = ["https://search.jeremyh.xyz", "https://shrt.win", "https://searx.ononoki.org"];
   const failures = [];
+  const language = searchLanguageForQuery(query);
   for (const base of instances) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 150000);
@@ -1145,9 +1166,9 @@ async function fetchSearxSearchPage(query) {
       const url = new URL(base + "/search");
       url.searchParams.set("q", query);
       url.searchParams.set("format", "json");
-      url.searchParams.set("language", "en");
+      url.searchParams.set("language", language);
       const response = await fetch(url.toString(), {
-        headers: { "accept": "application/json", "accept-language": "en-US,en;q=0.9", "user-agent": "Mozilla/5.0 (compatible; smpost-search-api/1.0)" },
+        headers: { "accept": "application/json", "accept-language": searchAcceptLanguage(query), "user-agent": "Mozilla/5.0 (compatible; smpost-search-api/1.0)" },
         signal: controller.signal,
         cf: { cacheTtl: 0, cacheEverything: false }
       });
@@ -1171,6 +1192,7 @@ async function fetchBraveSearch(query, limit, apiKey) {
   url.searchParams.set("q", query);
   url.searchParams.set("count", String(Math.min(20, Math.max(1, limit))));
   url.searchParams.set("safesearch", "moderate");
+  if (searchLanguageForQuery(query) === "ar") url.searchParams.set("search_lang", "ar");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
@@ -1212,7 +1234,7 @@ async function fetchDuckDuckGoSearchPage(query) {
     const response = await fetch(url.toString(), {
       headers: {
         "accept": "text/html,application/xhtml+xml",
-        "accept-language": "en-US,en;q=0.9",
+        "accept-language": searchAcceptLanguage(query),
         "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
       },
       signal: controller.signal,
@@ -1251,6 +1273,7 @@ async function fetchDuckDuckGoSearchPage(query) {
 async function fetchFallbackSearchPage(provider, query) {
   if (provider === "searxng") return fetchSearxSearchPage(query);
   if (provider === "duckduckgo") return fetchDuckDuckGoSearchPage(query);
+  const language = searchLanguageForQuery(query);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
@@ -1262,7 +1285,7 @@ async function fetchFallbackSearchPage(provider, query) {
       const url = new URL("https://r.jina.ai/" + engine);
       url.searchParams.set(provider === "jina-yahoo" ? "p" : "q", query);
       url.searchParams.set("num", "50");
-      url.searchParams.set("hl", "en");
+      url.searchParams.set("hl", language);
       const response = await fetch(url.toString(), {
         headers: { "accept": "text/plain", "x-no-cache": "true", "user-agent": "smpost-search-api/1.0" },
         signal: controller.signal,
@@ -1280,12 +1303,12 @@ async function fetchFallbackSearchPage(provider, query) {
       rssUrl.searchParams.set("q", query);
       rssUrl.searchParams.set("format", "rss");
       rssUrl.searchParams.set("count", "50");
-      rssUrl.searchParams.set("setlang", "en-US");
+      rssUrl.searchParams.set("setlang", language);
       try {
         const rssResponse = await fetch(rssUrl.toString(), {
           headers: {
             "accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5",
-            "accept-language": "en-US,en;q=0.9",
+            "accept-language": searchAcceptLanguage(query),
             "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           },
           signal: controller.signal,
@@ -1319,16 +1342,16 @@ async function fetchFallbackSearchPage(provider, query) {
     url.searchParams.set("q", query);
     if (provider === "google") {
       url.searchParams.set("num", "50");
-      url.searchParams.set("hl", "en");
+      url.searchParams.set("hl", language);
       url.searchParams.set("filter", "0");
     } else {
       url.searchParams.set("count", "50");
-      url.searchParams.set("setlang", "en-US");
+      url.searchParams.set("setlang", language);
     }
     const response = await fetch(url.toString(), {
       headers: {
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "accept-language": "en-US,en;q=0.9",
+        "accept-language": searchAcceptLanguage(query),
         "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
       },
       signal: controller.signal,
@@ -1336,7 +1359,13 @@ async function fetchFallbackSearchPage(provider, query) {
     });
     if (!response.ok) throw new Error(provider + " search returned HTTP " + response.status);
     const html = await response.text();
-    return provider === "google" ? extractGoogleResults(html) : extractBingResults(html);
+    const results = provider === "google" ? extractGoogleResults(html) : extractBingResults(html);
+    if (provider === "bing" && /site:facebook\.com\/groups/i.test(String(query || ""))) {
+      return results.filter(function (item) {
+        return !!allowedDestinationUrl(item.url, "facebook", "group");
+      });
+    }
+    return results;
   } finally {
     clearTimeout(timeout);
   }
@@ -1405,6 +1434,7 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
       const response = await fetch(url.toString(), {
         headers: {
           "accept": "application/json",
+          "accept-language": searchAcceptLanguage(query),
           "user-agent": "Mozilla/5.0 (compatible; smpost-search-api/1.0; public destination discovery)"
         },
         signal: controller.signal,
@@ -1470,7 +1500,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
       const response = await fetch(url.toString(), {
         headers: {
           "accept": "text/html,application/xhtml+xml",
-          "accept-language": "en-US,en;q=0.9",
+          "accept-language": searchAcceptLanguage(query),
           "user-agent": entry.userAgent
         },
         signal: controller.signal,
@@ -2971,11 +3001,18 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // checks the original topic, so generic provider results are not accepted.
       const isArabicFacebookGroupQuery =
         platform === "facebook" && targetType === "group" && /[\u0600-\u06FF]/.test(query);
+      const localizedArabicLocation = isArabicFacebookGroupQuery
+        ? arabicSearchLocationVariant(location)
+        : "";
+      if (results.length < requestedLimit && localizedArabicLocation &&
+          localizedArabicLocation.toLowerCase() !== String(location).toLowerCase()) {
+        await appendPass((scope + " " + (expandedTopic || query) + " " + localizedArabicLocation).trim(), true, false, true);
+      }
       // Arabic Facebook-group searches with no user-supplied location often
       // return generic global SERPs. A country-qualified pass is useful for
       // Arabic community names and avoids silently assuming a city.
       if (results.length < requestedLimit && isArabicFacebookGroupQuery && !location) {
-        const regionalQuery = (scope + " " + query + " العراق").trim();
+        const regionalQuery = (scope + " " + (expandedTopic || query) + " العراق").trim();
         await appendPass(regionalQuery, true, false, true);
       }
       if (results.length < requestedLimit && !isArabicFacebookGroupQuery) {
@@ -2992,12 +3029,12 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         const locationText = String(location).toLowerCase();
         const isIraqCityLocation = /نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil|دهوك|duhok|سليمانية|sulaymaniyah/i.test(locationText);
         if (isArabicFacebookGroupQuery && isIraqCityLocation) {
-          await appendPass((scope + " " + query + " العراق").trim(), true, true, true);
+          await appendPass((scope + " " + (expandedTopic || query) + " العراق").trim(), true, true, true);
         }
         // Keep a final global fallback only if the country-level pass still under-fills.
         if (results.length < requestedLimit) {
           const broaderQuery = isArabicFacebookGroupQuery
-            ? (scope + " " + query).trim()
+            ? (scope + " " + (expandedTopic || query)).trim()
             : (query + " " + hint).trim();
           await appendPass(broaderQuery, true, true, isArabicFacebookGroupQuery);
         }

@@ -418,6 +418,36 @@ async function fetchDiscoveryJson(params,timeoutMs){
  if(first)return first;
  throw firstError||new Error('Search request failed.');
 }
+function browserSearchTopic(query){
+ var value=String(query||'').trim();
+ if(!value||/\s/.test(value))return value;
+ var normalize=function(word){return String(word).replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\u064B-\u065F\u0670\u0640]/g,'')};
+ var groups=[
+  ['مطلقة','مطلقه','المطلقة','المطلقه','مطلقات','المطلقات'],
+  ['ارملة','أرملة','ارمله','أرمله','ارامل','أرامل']
+ ];
+ var key=normalize(value);
+ for(var i=0;i<groups.length;i++){
+  if(groups[i].some(function(word){return normalize(word)===key})){
+   return '('+groups[i].map(function(word){return JSON.stringify(word)}).join(' OR ')+')';
+  }
+ }
+ return value;
+}
+function browserSearchLocation(query,location){
+ var value=String(location||'').trim();
+ if(!value||!/[\u0600-\u06FF]/.test(String(query||'')))return value;
+ return value
+  .replace(/\b(?:republic\s+of\s+iraq|iraq)\b/gi,'العراق')
+  .replace(/\b(?:al[\s-]+)?najaf\b/gi,'النجف')
+  .replace(/\bbaghdad\b/gi,'بغداد')
+  .replace(/\bkarbala\b/gi,'كربلاء')
+  .replace(/\bbasra\b/gi,'البصرة')
+  .replace(/\bmosul\b/gi,'الموصل')
+  .replace(/\berbil\b/gi,'أربيل')
+  .replace(/\bduhok\b/gi,'دهوك')
+  .replace(/\bsulaymaniyah\b/gi,'السليمانية');
+}
 function browserSearchFallback(query,location,rows,reason){
  var scopes={
   'facebook:group':'site:facebook.com/groups',
@@ -439,16 +469,24 @@ function browserSearchFallback(query,location,rows,reason){
  var selected=(rows&&rows.length?rows:platformSearches);
  var markup=selected.map(function(row){
   var scope=scopes[row.platform+':'+row.type]||'';
-  var q=[scope,query,location].filter(Boolean).join(' ').trim();
+  var searchLocation=browserSearchLocation(query,location);
+  var searchTopic=browserSearchTopic(query);
+  var q=[scope,searchTopic,searchLocation].filter(Boolean).join(' ').trim();
   var encoded=encodeURIComponent(q);
+  var arabic=/[\u0600-\u06FF]/.test(String(query||''));
   var links=[
-   '<a href="https://www.google.com/search?q='+encoded+'" target="_blank" rel="noopener">Google</a>',
-   '<a href="https://www.bing.com/search?q='+encoded+'" target="_blank" rel="noopener">Bing</a>',
+   '<a href="https://www.google.com/search?q='+encoded+(arabic?'&hl=ar':'')+'" target="_blank" rel="noopener">Google</a>',
+   '<a href="https://www.bing.com/search?q='+encoded+(arabic?'&setlang=ar':'')+'" target="_blank" rel="noopener">Bing</a>',
    '<a href="https://duckduckgo.com/?q='+encoded+'" target="_blank" rel="noopener">DuckDuckGo</a>'
   ];
   if(row.platform==='facebook'&&row.type==='group'){
-   var fbq=encodeURIComponent([query,location].filter(Boolean).join(' '));
+   var fbq=encodeURIComponent([query,searchLocation].filter(Boolean).join(' '));
    links.push('<a href="https://www.facebook.com/search/groups/?q='+fbq+'" target="_blank" rel="noopener">Facebook Groups</a>');
+  }
+  if(arabic&&searchLocation){
+   var broadEncoded=encodeURIComponent([scope,searchTopic].filter(Boolean).join(' ').trim());
+   links.push('<a href="https://www.google.com/search?q='+broadEncoded+'&hl=ar" target="_blank" rel="noopener">Google (without location)</a>');
+   links.push('<a href="https://www.bing.com/search?q='+broadEncoded+'&setlang=ar" target="_blank" rel="noopener">Bing (without location)</a>');
   }
   return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
  }).join('');

@@ -1775,6 +1775,72 @@ test("Arabic divorced-women Facebook group search expands spelling and plural va
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Arabic Facebook group search uses Arabic-language indexes and localizes an English Iraq location", async () => {
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const headers = options.headers || {};
+    requests.push({
+      host: parsed.hostname,
+      pathname: parsed.pathname,
+      query: parsed.searchParams.get("q") || "",
+      language: parsed.searchParams.get("language") || parsed.searchParams.get("hl") ||
+        parsed.searchParams.get("setlang") || parsed.searchParams.get("search_lang") || "",
+      acceptLanguage: headers["accept-language"] || headers.get && headers.get("accept-language") || ""
+    });
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+      return new Response(JSON.stringify({ ok: true, index: "web", results: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.hostname === "www.bing.com") {
+      const q = parsed.searchParams.get("q") || "";
+      if (parsed.searchParams.get("format") === "rss") {
+        if (/\bOR\b/.test(q) && /العراق/.test(q)) {
+          return new Response('<rss version="2.0"><channel><item><title>مجموعة مطلقات العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>', {
+            status: 200, headers: { "content-type": "application/rss+xml" }
+          });
+        }
+        return new Response('<rss version="2.0"><channel></channel></rss>', {
+          status: 200, headers: { "content-type": "application/rss+xml" }
+        });
+      }
+      return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") return new Response("captcha", { status: 200 });
+    if (parsed.hostname === "www.google.com") return new Response("<html></html>", { status: 200 });
+    if (parsed.hostname === "r.jina.ai") return new Response("", { status: 200 });
+    if (["search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) {
+      return json({ results: [] });
+    }
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") {
+      return json({ data: { children: [] } });
+    }
+    if (["www.facebook.com", "m.facebook.com", "mbasic.facebook.com"].includes(parsed.hostname)) {
+      return new Response("blocked", { status: 400 });
+    }
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "مطلقة", location: "Iraq", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body.results));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-divorced-women/");
+    assert.ok(requests.some((item) => item.host === "www.bing.com" &&
+      item.language === "ar" && item.acceptLanguage.includes("ar") &&
+      item.query.includes("مطلقات") && item.query.includes("العراق")), JSON.stringify(requests));
+    assert.ok(requests.some((item) => item.host === "www.google.com" && item.language === "ar" &&
+      item.acceptLanguage.includes("ar")), JSON.stringify(requests));
+    assert.ok(requests.some((item) => item.host === "search.jeremyh.xyz" &&
+      item.language === "ar" && item.acceptLanguage.includes("ar")), JSON.stringify(requests));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Arabic post search accepts the requested Arabic word and rejects unrelated posts", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
