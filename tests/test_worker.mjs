@@ -16,7 +16,7 @@ test("Bing RSS parser ignores Bing-owned infrastructure URLs", async () => {
   const response = await worker.fetch(new Request("https://worker.example/api/discover?q=education&platform=facebook&type=group&limit=5", origin));
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.doesNotMatch(JSON.stringify(body.results), /bing\\.com\\/version/i);
+  assert.doesNotMatch(JSON.stringify(body.results), /bing\.com\/version/i);
 });
 
 test("status reports Purili as the public search provider and preserves CORS", async () => {
