@@ -178,7 +178,8 @@ const ARABIC_SYNONYM_GROUPS = [
 // These are spelling and grammatical variants of the same topic, not broad
 // semantic guesses. They help search indexes find groups named in plural form.
 const ARABIC_TOPIC_EXPANSION_GROUPS = [
-  ["ارملة", "أرملة", "ارمله", "أرمله", "ارامل", "أرامل"]
+  ["ارملة", "أرملة", "ارمله", "أرمله", "ارامل", "أرامل"],
+  ["مطلقة", "مطلقه", "المطلقة", "المطلقه", "مطلقات", "المطلقات"]
 ];
 
 function arabicSynonymGroupForTerm(term) {
