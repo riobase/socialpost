@@ -1775,6 +1775,53 @@ test("Arabic divorced-women Facebook group search expands spelling and plural va
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Arabic divorced-women discovery rejects adult spam pages returned by Purili", async () => {
+  const contextRequests = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      const q = parsed.searchParams.get("q") || "";
+      if (q.startsWith("site:")) return json([]);
+      return json([{
+        title: "مطلقة مغربية مع برهوش 18 عام تتحوا معاه",
+        url: "https://pornotop.biz/view/41430",
+        description: "محتوى جنسي للبالغين"
+      }]);
+    }
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/context") {
+      contextRequests.push(parsed.searchParams.get("url"));
+      return json([]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "freeserp.ai") {
+      return new Response(JSON.stringify({ ok: true, index: "web", results: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") return new Response("captcha", { status: 200 });
+    if (parsed.hostname === "www.google.com") return new Response("<html></html>", { status: 200 });
+    if (parsed.hostname === "r.jina.ai") return new Response("", { status: 200 });
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") return json({ data: { children: [] } });
+    if (["www.facebook.com", "m.facebook.com", "mbasic.facebook.com"].includes(parsed.hostname)) return new Response("blocked", { status: 400 });
+    return json({ results: [] });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "مطلقة", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 0, JSON.stringify(body.results));
+    assert.deepEqual(contextRequests, []);
+    assert.doesNotMatch(JSON.stringify(body.results), /pornotop|برهوش|محتوى جنسي/i);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Arabic Facebook group search uses Arabic-language indexes and localizes an English Iraq location", async () => {
   const requests = [];
   globalThis.fetch = async (url, options = {}) => {
