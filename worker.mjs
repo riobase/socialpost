@@ -1918,6 +1918,50 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
 
+  // If Bing ignores the site: operator, its scoped RSS can return generic
+  // Bing pages instead of Facebook destinations. Retry with natural-language
+  // Arabic topic terms so indexed groups and directories remain discoverable.
+  if (allowFallback !== false && facebookGroupSearch && directResults.length === 0) {
+    const arabic = /[\\u0600-\\u06FF]/u.test(relevanceQuery);
+    const broadQuery = [relevanceQuery, arabic ? "مجموعات فيسبوك" : "Facebook groups", arabic ? "العراق" : ""]
+      .filter(Boolean).join(" ").slice(0, 480);
+    try {
+      const broadResults = await fetchFallbackSearchPage("bing", broadQuery);
+      let acceptedGroups = 0;
+      let acceptedDirectories = 0;
+      for (const item of broadResults) {
+        const sourceUrl = String(item.url || "").trim();
+        const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
+        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+          directSeen.add(canonical);
+          directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600) });
+          acceptedGroups++;
+        } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
+          const safeUrl = safePublicDirectoryUrl(sourceUrl);
+          if (safeUrl && !sourceSeen.has(safeUrl) && !isUnsafeDirectoryCandidate(safeUrl, item.title, item.snippet)) {
+            sourceSeen.add(safeUrl);
+            sourcePages.push({ url: safeUrl, title: String(item.title || safeUrl).slice(0, 240), description: String(item.snippet || "").slice(0, 600) });
+            acceptedDirectories++;
+          }
+        }
+        if (directResults.length >= limit) break;
+      }
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Bing natural-language fallback", status: "ok",
+        result_count: broadResults.length, accepted_count: acceptedGroups,
+        directory_count: acceptedDirectories, query: broadQuery,
+        samples: broadResults.slice(0, 5).map(function (item) {
+          return { title: String(item.title || "").slice(0, 180), url: String(item.url || "").slice(0, 300), snippet: String(item.snippet || "").slice(0, 240) };
+        })
+      });
+    } catch (error) {
+      if (Array.isArray(diagnostics)) diagnostics.push({
+        provider: "Bing natural-language fallback", status: "error", result_count: 0,
+        detail: String(error && error.message ? error.message : "Bing fallback failed").slice(0, 160)
+      });
+    }
+  }
+
   // Keep the Facebook group search budget bounded, but still inspect one
   // high-ranking directory result. Bing often indexes a directory page rather
   // than the Facebook group URL itself, so returning here loses valid groups.
