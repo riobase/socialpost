@@ -592,15 +592,13 @@ async function fetchPuriliContext(sourceUrl) {
 function isUnsafeDirectoryCandidate(value, title, description) {
   let host = "";
   try { host = new URL(String(value || "")).hostname.toLowerCase(); } catch (_) {}
-  // Reject adult-content domains before fetching their pages for link extraction.
-  if (/(?:^|\\.)(?:porn|porno|xxx|sex|xvideos|xnxx|redtube|pornhub|xhamster|youjizz)(?:\\.|$)/i.test(host) ||
+  // Reject known adult domains and adult-content listings before fetching directory pages.
+  if (/(?:^|\.)(?:porn|porno|xxx|sex|xvideos|xnxx|redtube|pornhub|xhamster|youjizz|indianlust)(?:\.|$)/i.test(host) ||
       host === "pornotop.biz" || host.endsWith(".pornotop.biz") ||
       host === "indianpornfree.com" || host.endsWith(".indianpornfree.com")) return true;
   const text = (String(title || "") + " " + String(description || "")).toLowerCase();
-  return /(?:\\b(?:porn|porno|xxx|sex tape|adult video|adult content|nude|nudes|erotic|pussy|fuck|hentai|bhabhi)\\b|اباحي|إباحي|جنس ساخن|افلام جنسيه|أفلام جنسية|محتوى جنسي|18\\s*عام|برهوش)/iu.test(text);
-}
-
-function safePublicDirectoryUrl(value) {
+  return /(?:\b(?:porn|porno|xxx|sex tape|adult video|adult content|nude|nudes|erotic|pussy|fuck|hentai|bhabhi|mms video?)\b|اباحي|إباحي|جنس ساخن|افلام جنسيه|أفلام جنسية|محتوى جنسي|18\s*عام|برهوش)/iu.test(text);
+}function safePublicDirectoryUrl(value) {
   let parsed;
   try { parsed = new URL(String(value || "")); } catch (_) { return ""; }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
