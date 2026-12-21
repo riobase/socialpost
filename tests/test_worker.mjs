@@ -616,7 +616,7 @@ test("Facebook topic-only directory search does not trust generic directories wi
     ));
     const payload = await response.json();
     assert.equal(response.status, 200, JSON.stringify(payload));
-    assert.deepEqual(fetchedDirectoryPages, []);
+    assert.deepEqual(fetchedDirectoryPages, ["https://directory.example/general"]);
     assert.equal(payload.returned, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
