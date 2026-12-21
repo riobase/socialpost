@@ -1958,6 +1958,57 @@ test("Arabic Facebook group search uses Arabic-language indexes and localizes an
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Arabic Facebook group natural-language fallback keeps Arabic and Iraq terms", async () => {
+  const broadQueries = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+    if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+      return new Response(JSON.stringify({ ok: true, index: "web", results: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.hostname === "www.bing.com") {
+      const q = parsed.searchParams.get("q") || "";
+      if (parsed.searchParams.get("format") === "rss" && !q.includes("site:")) {
+        broadQueries.push(q);
+        if (q.includes("مجموعات فيسبوك") && q.includes("العراق")) {
+          return new Response(
+            '<rss version="2.0"><channel><item><title>مجموعة مطلقة العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>',
+            { status: 200, headers: { "content-type": "application/rss+xml" } }
+          );
+        }
+      }
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") {
+      return new Response(JSON.stringify({ data: { children: [] } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (parsed.hostname === "html.duckduckgo.com") return new Response("captcha", { status: 503 });
+    if (["www.facebook.com", "m.facebook.com", "mbasic.facebook.com"].includes(parsed.hostname)) {
+      return new Response("blocked", { status: 400 });
+    }
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "مطلقة", platform: "facebook", type: "group", limit: "10"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.ok(broadQueries.length > 0, "Arabic natural-language fallback should be requested");
+    assert.ok(broadQueries.some(q => q.includes("مطلقة") && q.includes("مجموعات فيسبوك") && q.includes("العراق")),
+      JSON.stringify(broadQueries));
+    assert.ok(body.results.some(item => item.url === "https://www.facebook.com/groups/iraq-divorced-women/"),
+      JSON.stringify(body.results));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Arabic post search accepts the requested Arabic word and rejects unrelated posts", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
