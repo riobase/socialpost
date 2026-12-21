@@ -2078,7 +2078,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     if (entry.html) {
       candidates = extractRelevantDestinationLinks(
         entry.html, entry.source.url, relevanceQuery,
-        entry.source.topic_evidence_from_index === true
+        entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group"
       );
     }
 
@@ -2094,7 +2094,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         ].join("\n");
         candidates = extractRelevantDestinationLinks(
           contextText, entry.source.url, relevanceQuery,
-          entry.source.topic_evidence_from_index === true
+          entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group"
         );
       }
     }
