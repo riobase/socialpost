@@ -527,6 +527,57 @@ test("extracts real platform links from indexed directory page context", async (
 });
 
 
+
+test("Facebook directory keyword matching accepts community directories without topic words", async () => {
+  const fetchedDirectoryPages = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/context") {
+      const target = parsed.searchParams.get("url") || "";
+      if (target === "https://directory.example/community-list") {
+        fetchedDirectoryPages.push(target);
+        return new Response(JSON.stringify({
+          title: "Community directory",
+          content: "Education support group: https://www.facebook.com/groups/education-support-hub"
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ content: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (parsed.hostname === "puri.li") {
+      const query = parsed.searchParams.get("q") || "";
+      if (query.startsWith("site:")) return json([]);
+      return json([{
+        title: "Public community directory",
+        url: "https://directory.example/community-list",
+        description: "Browse public community listings."
+      }]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response("<rss version='2.0'><channel></channel></rss>", {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "html.duckduckgo.com" || parsed.hostname === "www.google.com" ||
+        parsed.hostname === "r.jina.ai" || parsed.hostname === "search.jeremyh.xyz" ||
+        parsed.hostname === "shrt.win" || parsed.hostname === "searx.ononoki.org" ||
+        parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com" ||
+        parsed.hostname === "www.facebook.com" || parsed.hostname === "m.facebook.com" ||
+        parsed.hostname === "mbasic.facebook.com") return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected provider " + parsed.hostname + parsed.pathname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=education&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const payload = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.deepEqual(fetchedDirectoryPages, ["https://directory.example/community-list"]);
+    assert.equal(payload.returned, 1);
+    assert.equal(payload.results[0].url, "https://www.facebook.com/groups/education-support-hub/");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("extracts platform destinations from live directory HTML links", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
