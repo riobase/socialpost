@@ -1723,9 +1723,12 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           const safeUrl = safePublicDirectoryUrl(sourceUrl);
           if (safeUrl && !sourceSeen.has(safeUrl) && topicMatches(relevanceQuery, item.title, item.snippet)) {
             sourceSeen.add(safeUrl);
-            sourcePages.push({ url: safeUrl, title: item.title, description: item.snippet ,
-          topic_evidence_from_index: true
-        });
+            sourcePages.push({
+              url: safeUrl,
+              title: item.title,
+              description: item.snippet,
+              topic_evidence_from_index: true
+            });
           }
         }
       }
@@ -1792,8 +1795,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         sourcePages.push({
           url: sourceUrl,
           title: String(item.title || sourceUrl).slice(0, 240),
-          description: String(item.description || "").slice(0, 600)
-        ,
+          description: String(item.description || "").slice(0, 600),
           topic_evidence_from_index: true
         });
       }
@@ -1837,10 +1839,9 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           if (safeUrl) sourcePages.push({
             url: safeUrl,
             title: String(item.title || safeUrl).slice(0, 240),
-            description: String(item.description || "").slice(0, 600)
-          ,
-          topic_evidence_from_index: true
-        });
+            description: String(item.description || "").slice(0, 600),
+            topic_evidence_from_index: topicMatches(relevanceQuery, item.title || safeUrl, item.description)
+          });
         }
         if (directResults.length >= limit || sourcePages.length >= limit) break;
       }
