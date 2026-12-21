@@ -680,13 +680,13 @@ function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTo
   const lowerSource = source.toLowerCase();
   const results = [];
   const seen = new Set();
-  const addIfRelevant = function (rawUrl, evidence, label) {
+  const addIfRelevant = function (rawUrl, evidence, label, allowSourceTopic) {
     let resolved = "";
     try { resolved = new URL(unwrapSearchUrl(rawUrl), baseUrl || "https://example.com").href; } catch (_) { return; }
     const text = stripMarkup(String(evidence || ""));
     const cleanLabel = stripMarkup(label || "");
     if (isUnsafeDirectoryCandidate(resolved, cleanLabel, text) ||
-        (!trustPageTopic && !topicMatches(topicQuery, text, "")) || seen.has(resolved)) return;
+        (!allowSourceTopic && !topicMatches(topicQuery, text, "")) || seen.has(resolved)) return;
     seen.add(resolved);
     const usefulTitle = cleanLabel && !/^(?:join|join now|view|view profile|open|website|link|instagram|tiktok|telegram|facebook|follow)$/i.test(cleanLabel)
       ? cleanLabel.slice(0, 240) : "";
@@ -748,7 +748,7 @@ function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTo
     if (bestStart >= 0 && bestEnd > bestStart) {
       evidence = stripMarkup(source.slice(bestStart, bestEnd));
     }
-    addIfRelevant(decodeEntities(hrefMatch[2]), evidence, label);
+    addIfRelevant(decodeEntities(hrefMatch[2]), evidence, label, !!trustPageTopic && bestStart < 0);
   }
 
   // Plain-text directory extracts have no anchor structure; use only a short
@@ -761,7 +761,7 @@ function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTo
       plainCount += 1;
       const raw = urlMatch[0].replace(/[.,;:!?]+$/g, "");
       const nearby = stripMarkup(source.slice(Math.max(0, urlMatch.index - 220), Math.min(source.length, urlMatch.index + raw.length + 220)));
-      addIfRelevant(raw, nearby, "");
+      addIfRelevant(raw, nearby, "", !!trustPageTopic);
     }
   }
   return results;
