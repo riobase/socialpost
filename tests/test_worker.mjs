@@ -1801,6 +1801,14 @@ test("Arabic divorced-women discovery rejects adult spam pages returned by Puril
         title: "Spy Cam Bhabhi Bath free hindi pussy fuck",
         url: "https://indianpornfree.com/spy-cam-bhabhi/",
         description: "Adult video"
+      }, {
+        title: "مطلقة adult video listing",
+        url: "https://videos.example/watch/explicit",
+        description: "adult content"
+      }, {
+        title: "Kiya mms videos at Indianlust.mobi",
+        url: "https://indianlust.mobi/vids+kiya",
+        description: "مطلقة"
       }]);
     }
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/context") {
