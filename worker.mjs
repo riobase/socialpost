@@ -1796,7 +1796,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
           url: sourceUrl,
           title: String(item.title || sourceUrl).slice(0, 240),
           description: String(item.description || "").slice(0, 600),
-          topic_evidence_from_index: true
+          topic_evidence_from_index: puriliTopicMatch
         });
       }
       if (directResults.length >= limit || sourcePages.length >= limit) break;
