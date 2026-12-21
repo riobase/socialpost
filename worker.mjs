@@ -1813,7 +1813,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       });
       for (const item of directoryPayload.results) {
         const sourceUrl = String(item && item.url || "").trim();
-        const directoryEvidence = /\\b(?:directory|directories|community|communities|alumni)\\b/i.test(
+        const directoryEvidence = /\b(?:directory|directories|community|communities|alumni)\b/i.test(
           String(item.title || "") + " " + sourceUrl + " " + String(item.description || "")
         );
         if (!sourceUrl || sourceSeen.has(sourceUrl) ||
