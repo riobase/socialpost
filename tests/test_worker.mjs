@@ -532,16 +532,12 @@ test("Facebook directory keyword matching accepts community directories without 
   const fetchedDirectoryPages = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
-    if (parsed.pathname === "/api/context") {
-      const target = parsed.searchParams.get("url") || "";
-      if (target === "https://directory.example/community-list") {
-        fetchedDirectoryPages.push(target);
-        return new Response(JSON.stringify({
-          title: "Community directory",
-          content: "Education support group: https://www.facebook.com/groups/education-support-hub"
-        }), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      return new Response(JSON.stringify({ content: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    if (parsed.hostname === "directory.example") {
+      fetchedDirectoryPages.push(parsed.href);
+      return new Response(
+        '<html><title>Community directory</title><a href="https://www.facebook.com/groups/education-support-hub">Education support group</a></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
     }
     if (parsed.hostname === "puri.li") {
       const query = parsed.searchParams.get("q") || "";
