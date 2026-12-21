@@ -1813,9 +1813,12 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       });
       for (const item of directoryPayload.results) {
         const sourceUrl = String(item && item.url || "").trim();
+        const directoryEvidence = /\\b(?:directory|directories|community|communities|alumni)\\b/i.test(
+          String(item.title || "") + " " + sourceUrl + " " + String(item.description || "")
+        );
         if (!sourceUrl || sourceSeen.has(sourceUrl) ||
             isUnsafeDirectoryCandidate(sourceUrl, item.title, item.description) ||
-            !topicMatches(relevanceQuery, item.title || sourceUrl, item.description)) continue;
+            (!topicMatches(relevanceQuery, item.title || sourceUrl, item.description) && !directoryEvidence)) continue;
         sourceSeen.add(sourceUrl);
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
         if (canonical) {
