@@ -588,13 +588,15 @@ function renderSearchResults(){
  var box=$('searchResults');
  box.innerHTML=searchResults.map(function(r,i){
   if(r.kind==='post'){
+   var postText=r.post_text_complete&&r.post_text?r.post_text:'';
+   var excerpt=r.post_excerpt||(!r.post_text_complete?r.snippet:'')||'';
    var author=r.author_name||'Poster name not exposed by the public page';
    var posterProfileUrl='';
    try{var posterProfile=new URL(r.author_url||'');var posterHost=posterProfile.hostname.toLowerCase();var posterPath=posterProfile.pathname.toLowerCase();if(posterProfile.protocol==='https:'&&(posterHost==='facebook.com'||posterHost.endsWith('.facebook.com'))&&posterPath!=='/login'&&!posterPath.startsWith('/login/')&&posterPath!=='/checkpoint'&&!posterPath.startsWith('/checkpoint/'))posterProfileUrl=posterProfile.href}catch(e){}
    var authorLabel=esc(author);
-   var posterLink=posterProfileUrl?'<div><a href="'+esc(posterProfileUrl)+'" target="_blank" rel="noopener">View poster’s profile</a></div>':'';
-   var postText=r.post_text_complete&&r.post_text?r.post_text:'';
-   var excerpt=r.post_excerpt||(!r.post_text_complete?r.snippet:'')||'';
+   var posterSearchText=String([author!=='Poster name not exposed by the public page'?author:'',postText||excerpt||r.snippet||''].filter(Boolean).join(' ')).replace(/\\s+/g,' ').trim().slice(0,700);
+   var posterSearchUrl=posterSearchText?'https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText):'';
+   var posterLink=posterProfileUrl?'<div><a href="'+esc(posterProfileUrl)+'" target="_blank" rel="noopener">View poster’s profile</a></div>':(posterSearchUrl?'<div><a href="'+esc(posterSearchUrl)+'" target="_blank" rel="noopener" title="Search Facebook for this exact post text to locate its author">Find poster on Facebook</a></div>':'');
    var status=r.content_status||'Indexed public result';
    var when=r.published_at?'<span> · '+esc(r.published_at)+'</span>':'';
    var content=postText?'<div class="postText">'+esc(postText)+'</div>':(excerpt?'<div class="postText">'+esc(excerpt)+'</div>':'<div class="postText">Complete post text is not publicly available from the indexed page. Open the original post to read it.</div>');
@@ -602,7 +604,9 @@ function renderSearchResults(){
   }
   var match=resultDestination(r),checked=match.destination&&selectedDestinationIds.has(match.destination.id),hasAudience=r.audience_count!==null&&r.audience_count!==undefined&&Number.isFinite(Number(r.audience_count))&&Number(r.audience_count)>=0,audience=hasAudience?'<div class="resultAudience">'+esc(Number(r.audience_count).toLocaleString()+' '+(r.audience_label||'followers'))+'</div>':'';
   var action=r.platform==='facebook'&&r.type==='group'?'<button type="button" class="btn secondary smallbtn" onclick="searchPostsInDestination('+i+')">Find matching posts</button>':'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open result</a>';
-  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+esc(r.title)+'</span>'+audience+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
+  var posterSearchText=String([r.title||'',r.snippet||''].filter(Boolean).join(' ')).replace(/\\s+/g,' ').trim().slice(0,700);
+  var posterSearchLink=r.platform==='facebook'&&r.type==='group'&&posterSearchText?'<div><a href="https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText)+'" target="_blank" rel="noopener" title="Search Facebook for the exact text shown in this result">Find poster on Facebook</a></div>':'';
+  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+esc(r.title)+'</span>'+audience+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+posterSearchLink+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
  }).join('');
 }
 async function searchPostsInDestination(index){
