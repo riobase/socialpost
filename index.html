@@ -590,7 +590,7 @@ function renderSearchResults(){
   if(r.kind==='post'){
    var author=r.author_name||'Poster name not exposed by the public page';
    var posterProfileUrl='';
-   try{var posterProfile=new URL(r.author_url||'');if(posterProfile.protocol==='https:'&&/(^|\\.)facebook\\.com$/i.test(posterProfile.hostname)&&!/^\\/(?:login|checkpoint)(?:\\/|$)/i.test(posterProfile.pathname))posterProfileUrl=posterProfile.href}catch(e){}
+   try{var posterProfile=new URL(r.author_url||'');var posterHost=posterProfile.hostname.toLowerCase();var posterPath=posterProfile.pathname.toLowerCase();if(posterProfile.protocol==='https:'&&(posterHost==='facebook.com'||posterHost.endsWith('.facebook.com'))&&posterPath!=='/login'&&!posterPath.startsWith('/login/')&&posterPath!=='/checkpoint'&&!posterPath.startsWith('/checkpoint/'))posterProfileUrl=posterProfile.href}catch(e){}
    var authorLabel=esc(author);
    var posterLink=posterProfileUrl?'<div><a href="'+esc(posterProfileUrl)+'" target="_blank" rel="noopener">View poster’s profile</a></div>':'';
    var postText=r.post_text_complete&&r.post_text?r.post_text:'';
