@@ -574,6 +574,53 @@ test("Facebook directory keyword matching accepts community directories without 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Facebook topic-only directory search does not trust generic directories without topic evidence", async () => {
+  const fetchedDirectoryPages = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      const q = parsed.searchParams.get("q") || "";
+      if (q.startsWith("site:")) return json([]);
+      return json([{
+        title: "Public community directory",
+        url: "https://directory.example/general",
+        description: "Browse public community listings."
+      }]);
+    }
+    if (parsed.hostname === "directory.example") {
+      fetchedDirectoryPages.push(parsed.href);
+      return new Response(
+        '<html><title>General directory</title><a href="https://www.facebook.com/groups/cooking-hub/">Cooking group</a></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response("<rss version='2.0'><channel></channel></rss>", {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") {
+      return new Response(JSON.stringify({ data: { children: [] } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (["html.duckduckgo.com", "www.google.com", "r.jina.ai", "search.jeremyh.xyz",
+         "shrt.win", "searx.ononoki.org", "www.facebook.com", "m.facebook.com",
+         "mbasic.facebook.com"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected provider " + parsed.hostname + parsed.pathname);
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://worker.example/api/discover?q=مطلقة&platform=facebook&type=group&limit=10",
+      origin
+    ));
+    const payload = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.deepEqual(fetchedDirectoryPages, []);
+    assert.equal(payload.returned, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("extracts platform destinations from live directory HTML links", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
