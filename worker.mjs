@@ -1930,7 +1930,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // Bing pages instead of Facebook destinations. Retry with natural-language
   // Arabic topic terms so indexed groups and directories remain discoverable.
   if (allowFallback !== false && facebookGroupSearch && directResults.length === 0) {
-    const arabic = /[\\u0600-\\u06FF]/u.test(relevanceQuery);
+    const arabic = /[\u0600-\u06FF]/u.test(relevanceQuery);
     const broadQuery = [relevanceQuery, arabic ? "مجموعات فيسبوك" : "Facebook groups", arabic ? "العراق" : ""]
       .filter(Boolean).join(" ").slice(0, 480);
     try {
