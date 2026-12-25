@@ -8,6 +8,64 @@ const json = (results, extra = {}) => new Response(JSON.stringify({
   results, hasNext: false, total: results.length, ...extra
 }), { status: 200, headers: { "content-type": "application/json" } });
 
+function createSearchCacheBinding() {
+  const values = new Map();
+  const storage = {
+    get: async (key) => values.get(key),
+    put: async (key, value) => { values.set(key, value); },
+    delete: async (key) => values.delete(key)
+  };
+  const queue = new ScheduleQueue({ storage }, {});
+  return {
+    idFromName: (name) => name,
+    get: () => ({ fetch: (request) => queue.fetch(request) })
+  };
+}
+
+test("Facebook Group discovery reuses last-known-good verified results after live indexes return no matches", async () => {
+  let liveMatchesAvailable = true;
+  const cacheBinding = createSearchCacheBinding();
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json(liveMatchesAvailable ? [{
+        title: "مجموعة مطلقة العراق",
+        url: "https://www.facebook.com/groups/mutalaqat-iraq/",
+        description: "مجموعة عامة للنساء في العراق."
+      }] : []);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    return new Response("Temporary upstream failure", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "مطلقة", location: "Najaf, Iraq", platform: "facebook", type: "group",
+      limit: "5", similarity_percent: "70"
+    });
+    const env = { SCHEDULE_QUEUE: cacheBinding };
+    const first = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin), env);
+    const firstBody = await first.json();
+    assert.equal(first.status, 200, JSON.stringify(firstBody));
+    assert.equal(firstBody.returned, 1, JSON.stringify(firstBody));
+    assert.equal(firstBody.search_cache.used, false);
+
+    liveMatchesAvailable = false;
+    const second = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin), env);
+    const secondBody = await second.json();
+    assert.equal(second.status, 200, JSON.stringify(secondBody));
+    assert.equal(secondBody.returned, 1, JSON.stringify(secondBody));
+    assert.equal(secondBody.search_cache.used, true);
+    assert.equal(secondBody.results[0].url, firstBody.results[0].url);
+    assert.ok(secondBody.search_cache.age_seconds >= 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Bing RSS parser ignores Bing-owned infrastructure URLs", async () => {
   const xml = '<rss version="2.0"><channel>' +
     '<item><title>Bing</title><link>https://www.bing.com/version</link><description>Generic feed</description></item>' +

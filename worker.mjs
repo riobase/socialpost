@@ -3,6 +3,9 @@ const SEARCH_ENDPOINT = "https://www.bing.com/search";
 const MAX_DIRECTORY_HTML_BYTES = 180000;
 const MAX_DIRECTORY_ANCHORS = 180;
 const MAX_CARD_CONTEXT_CHARS = 8000;
+const SEARCH_RESULTS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SEARCH_RESULTS_CACHE_OBJECT_NAME = "smpost-public-search-results-v1";
+const SEARCH_RESULTS_CACHE_OWNER_ID = "0".repeat(64);
 
 const SEARCH_SCOPES = {
   "facebook:group": "site:facebook.com/groups",
@@ -2220,6 +2223,63 @@ function summarizeSearchSources(attempts) {
   };
 }
 
+async function destinationSearchCacheKey(query, location, platform, targetType, similarityPercent) {
+  const identity = JSON.stringify({ query, location, platform, targetType, similarityPercent });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(digest), function (byte) {
+    return byte.toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function searchResultsCacheStub(env) {
+  if (!env || !env.SCHEDULE_QUEUE ||
+      typeof env.SCHEDULE_QUEUE.idFromName !== "function" ||
+      typeof env.SCHEDULE_QUEUE.get !== "function") return null;
+  try {
+    const id = env.SCHEDULE_QUEUE.idFromName(SEARCH_RESULTS_CACHE_OBJECT_NAME);
+    return env.SCHEDULE_QUEUE.get(id);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readSearchResultsCache(env, key) {
+  const stub = searchResultsCacheStub(env);
+  if (!stub || typeof stub.fetch !== "function") return null;
+  try {
+    const response = await stub.fetch(new Request(
+      "https://search-cache.internal/search-cache/" + key,
+      { headers: { "X-Schedule-Owner": SEARCH_RESULTS_CACHE_OWNER_ID } }
+    ));
+    if (!response.ok) return null;
+    const payload = await response.json();
+    return payload && payload.entry && Array.isArray(payload.entry.results) ? payload.entry : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function writeSearchResultsCache(env, key, results, locationRelaxed) {
+  const stub = searchResultsCacheStub(env);
+  if (!stub || typeof stub.fetch !== "function" || !Array.isArray(results) || !results.length) return false;
+  try {
+    const response = await stub.fetch(new Request(
+      "https://search-cache.internal/search-cache/" + key,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Schedule-Owner": SEARCH_RESULTS_CACHE_OWNER_ID
+        },
+        body: JSON.stringify({ results: results, location_relaxed: !!locationRelaxed })
+      }
+    ));
+    return response.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
 const SCHEDULE_NETWORKS = new Set(["facebook", "instagram", "tiktok", "x", "linkedin", "youtube", "pinterest", "other"]);
 function scheduleTargetUrl(network, type, value) {
   if (!SCHEDULE_NETWORKS.has(network)) return "";
@@ -2307,6 +2367,42 @@ export class ScheduleQueue {
     if (!boundOwner) await this.storage.put("owner", ownerId);
     else if (boundOwner !== ownerId) return responseJson({ error: "This schedule queue belongs to another browser." }, 403, origin);
     const url = new URL(request.url);
+    const searchCacheMatch = url.pathname.match(/^\/search-cache\/([a-f0-9]{64})$/i);
+    if (searchCacheMatch) {
+      const cacheKey = "search-results:" + searchCacheMatch[1].toLowerCase();
+      if (request.method === "GET") {
+        const entry = await this.storage.get(cacheKey);
+        if (!entry || !Number.isFinite(Number(entry.expires_at)) || Number(entry.expires_at) <= Date.now()) {
+          if (entry) await this.storage.delete(cacheKey);
+          return responseJson({ error: "Cached search results are unavailable." }, 404, origin);
+        }
+        return responseJson({ entry: entry }, 200, origin);
+      }
+      if (request.method === "POST") {
+        let payload;
+        try { payload = await request.json(); } catch (_) {
+          return responseJson({ error: "Invalid search cache payload." }, 400, origin);
+        }
+        if (!payload || !Array.isArray(payload.results) || !payload.results.length || payload.results.length > 300) {
+          return responseJson({ error: "Search cache requires 1 to 300 verified results." }, 400, origin);
+        }
+        const results = payload.results.map(function (item) {
+          const safeUrl = item && allowedDestinationUrl(item.url, "facebook", "group");
+          return safeUrl ? Object.assign({}, item, { url: safeUrl }) : null;
+        }).filter(Boolean);
+        if (!results.length) return responseJson({ error: "Search cache contains no valid Facebook Groups." }, 400, origin);
+        const cachedAt = Date.now();
+        const entry = {
+          results: results,
+          cached_at: cachedAt,
+          expires_at: cachedAt + SEARCH_RESULTS_CACHE_TTL_MS,
+          location_relaxed: payload.location_relaxed === true
+        };
+        await this.storage.put(cacheKey, entry);
+        return responseJson({ stored: true, stored_count: results.length }, 201, origin);
+      }
+      return responseJson({ error: "Method not allowed." }, 405, origin);
+    }
 
     if (request.method === "GET") {
       const schedules = (await this.jobs()).map(([, job]) => job)
@@ -3064,10 +3160,32 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Select the first requestedLimit candidates only after relevance ranking.
       // Ties preserve the result order supplied by the upstream public index.
       const rankedResults = rankDestinationResults(results, query, platform, targetType, minimumSimilarityPercent).slice(0, requestedLimit);
-      const audienceCountsUsed = rankedResults.some(function (item) { return item.audience_count !== null && item.audience_count !== undefined; });
       results.length = 0;
       results.push(...rankedResults);
 
+      let cachedSearchResultsUsed = false;
+      let cachedSearchAgeSeconds = null;
+      if (platform === "facebook" && targetType === "group") {
+        const cacheKey = await destinationSearchCacheKey(query, location, platform, targetType, minimumSimilarityPercent);
+        if (results.length) {
+          await writeSearchResultsCache(env, cacheKey, results, locationRelaxed);
+        } else {
+          const cachedEntry = await readSearchResultsCache(env, cacheKey);
+          if (cachedEntry) {
+            const cachedResults = cachedEntry.results.filter(function (item) {
+              return item && allowedDestinationUrl(item.url, "facebook", "group");
+            }).slice(0, requestedLimit);
+            if (cachedResults.length) {
+              results.push(...cachedResults);
+              cachedSearchResultsUsed = true;
+              cachedSearchAgeSeconds = Math.max(0, Math.floor((Date.now() - Number(cachedEntry.cached_at || Date.now())) / 1000));
+              if (cachedEntry.location_relaxed === true) locationRelaxed = true;
+            }
+          }
+        }
+      }
+
+      const audienceCountsUsed = results.some(function (item) { return item.audience_count !== null && item.audience_count !== undefined; });
       const searchSources = summarizeSearchSources(providerAttempts);
       if (!results.length && searchSources.available_count === 0) {
         return responseJson({
@@ -3096,7 +3214,13 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         location_relaxed: locationRelaxed,
         platform: platform,
         type: targetType,
-        source: searchSources.providers.filter(function (item) { return item.successful_calls > 0; }).map(function (item) { return item.provider; }).join(", "),
+        source: searchSources.providers.filter(function (item) { return item.successful_calls > 0; }).map(function (item) { return item.provider; }).join(", ") +
+          (cachedSearchResultsUsed ? ", last-known-good Facebook Group cache" : ""),
+        search_cache: {
+          used: cachedSearchResultsUsed,
+          age_seconds: cachedSearchAgeSeconds,
+          retention_hours: 24
+        },
         search_sources: searchSources
       }, 200, origin);
     } catch (error) {
