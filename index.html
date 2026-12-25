@@ -466,7 +466,7 @@ function browserSearchFallback(query,location,rows,reason){
    var fbq=encodeURIComponent([query,searchLocation].filter(Boolean).join(' '));
    links.push('<a href="https://www.facebook.com/search/groups/?q='+fbq+'" target="_blank" rel="noopener">Facebook Groups</a>');
   }
-remove Arabic-only fallback links  return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
+  return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
  }).join('');
  $('searchMsg').innerHTML='<div class="searchFallback"><div>'+esc(reason||'Automated search did not return usable destinations.')+'</div><p>Continue without the search API: open a search engine directly in your browser. These links do not use the smpost Worker or an API key.</p>'+markup+'</div>';
 }
