@@ -2366,6 +2366,42 @@ test("Facebook group search retries mobile public search after desktop HTTP 400"
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("user-selected similarity threshold reaches Facebook mobile search fallback", async () => {
+  const hosts = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    hosts.push(parsed.hostname);
+    if (parsed.hostname === "puri.li") return json([]);
+    if (parsed.hostname === "www.facebook.com") return new Response("Bad Request", { status: 400 });
+    if (parsed.hostname === "m.facebook.com") {
+      return new Response(
+        '<html><a href="https://m.facebook.com/groups/education-hub/">Education group</a></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+    }
+    if (parsed.hostname === "freeserp.ai") {
+      return new Response(JSON.stringify({ ok: true, index: "web", results: [] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    return new Response("blocked", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "edi", platform: "facebook", type: "group", limit: "5", similarity_percent: "60"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.ok(hosts.includes("m.facebook.com"), hosts.join(", "));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.equal(body.results[0].url, "https://www.facebook.com/groups/education-hub/");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook group search uses FreeSerp's full-web index for scoped public group URLs", async () => {
   const calls = [];
   globalThis.fetch = async (url) => {
@@ -2528,8 +2564,11 @@ test("Arabic Facebook group discovery preserves the query and accepts relevant g
 test("language-neutral fuzzy matching accepts Arabic, English and Chinese spelling differences", async () => {
   const cases = [
     { query: "مطلفة", title: "مجموعة مطلقة", snippet: "مجتمع نسائي عام", expected: 80 },
+    { query: "مُطَلَّقَة", title: "مجموعة مطلقة", snippet: "مجتمع نسائي عام", expected: 100 },
     { query: "educatoin", title: "Education community", snippet: "A public learning group", expected: 89 },
-    { query: "中文社群", title: "中文社区", snippet: "公开讨论交流", expected: 75 }
+    { query: "中文社群", title: "中文社区", snippet: "公开讨论交流", expected: 75 },
+    { query: "समुदाए", title: "समुदाय समूह", snippet: "सार्वजनिक चर्चा", expected: 75 },
+    { query: "ภาษาไทย", title: "ภาษาไท ชุมชน", snippet: "พื้นที่พูดคุย", expected: 86 }
   ];
   for (let index = 0; index < cases.length; index++) {
     const sample = cases[index];

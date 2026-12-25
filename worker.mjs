@@ -107,13 +107,45 @@ function searchAcceptLanguage() {
   return "*";
 }
 
+const DEFAULT_TOPIC_SIMILARITY_PERCENT = 70;
+let matchGraphemeSegmenter = null;
+let matchTextCollator = null;
+
+function graphemeUnits(value) {
+  const text = String(value || "");
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      if (!matchGraphemeSegmenter) {
+        matchGraphemeSegmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+      }
+      return Array.from(matchGraphemeSegmenter.segment(text), function (part) { return part.segment; });
+    }
+  } catch (_) {}
+  // Keep combining marks attached to the preceding code point on runtimes
+  // without Intl.Segmenter; this is a Unicode rule, not a language dictionary.
+  return text.match(/\P{M}\p{M}*/gu) || Array.from(text);
+}
+
+function sameMatchUnit(left, right) {
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.Collator === "function") {
+      if (!matchTextCollator) {
+        matchTextCollator = new Intl.Collator("und", { usage: "search", sensitivity: "base" });
+      }
+      return matchTextCollator.compare(left, right) === 0;
+    }
+  } catch (_) {}
+  return left === right;
+}
+
 function topicTerms(query) {
   // No stop-word, synonym, transliteration, or topic dictionary: every
-  // Unicode letter/number token supplied by the user is treated uniformly.
+  // Unicode letter/number term supplied by the user is treated uniformly.
   return (String(query || "")
     .replace(/site:\S+/gi, " ")
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/\p{Cf}/gu, "")
     .match(/[\p{L}\p{M}\p{N}]+/gu) || []);
 }
 
@@ -122,12 +154,22 @@ function normalizeMatchText(value) {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/\p{Cf}/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    // Keep combining marks attached to their Unicode grapheme instead of
+    // turning Arabic vowel marks and other script marks into word separators.
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
 
+function normalizedTopicSimilarityPercent(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric)
+    ? Math.max(1, Math.min(100, Math.round(numeric)))
+    : DEFAULT_TOPIC_SIMILARITY_PERCENT;
+}
+
 function damerauLevenshtein(left, right) {
-  const a = Array.from(left), b = Array.from(right);
+  const a = Array.isArray(left) ? left : graphemeUnits(left);
+  const b = Array.isArray(right) ? right : graphemeUnits(right);
   const rows = Array.from({ length: a.length + 1 }, function () {
     return Array(b.length + 1).fill(0);
   });
@@ -135,9 +177,9 @@ function damerauLevenshtein(left, right) {
   for (let j = 0; j <= b.length; j++) rows[0][j] = j;
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const cost = sameMatchUnit(a[i - 1], b[j - 1]) ? 0 : 1;
       rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+      if (i > 1 && j > 1 && sameMatchUnit(a[i - 1], b[j - 2]) && sameMatchUnit(a[i - 2], b[j - 1])) {
         rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + cost);
       }
     }
@@ -146,7 +188,7 @@ function damerauLevenshtein(left, right) {
 }
 
 function tokenSimilarityPercent(queryToken, candidateToken) {
-  const query = Array.from(queryToken), candidate = Array.from(candidateToken);
+  const query = graphemeUnits(queryToken), candidate = graphemeUnits(candidateToken);
   if (!query.length || !candidate.length) return 0;
   if (candidateToken.includes(queryToken)) return 100;
   let best = 0;
@@ -154,8 +196,11 @@ function tokenSimilarityPercent(queryToken, candidateToken) {
   const maxSize = Math.min(candidate.length, query.length + 1);
   for (let size = minSize; size <= maxSize; size++) {
     for (let start = 0; start + size <= candidate.length; start++) {
-      const window = candidate.slice(start, start + size).join("");
-      const score = Math.round((1 - damerauLevenshtein(queryToken, window) / Math.max(query.length, size)) * 100);
+      const window = candidate.slice(start, start + size);
+      const windowText = window.join("");
+      const score = sameMatchUnit(queryToken, windowText)
+        ? 100
+        : Math.round((1 - damerauLevenshtein(query, window) / Math.max(query.length, size)) * 100);
       if (score > best) best = score;
     }
   }
@@ -166,16 +211,14 @@ function bestTermSimilarity(term, text) {
   const query = normalizeMatchText(term);
   const normalizedText = normalizeMatchText(text);
   if (!query || !normalizedText) return 0;
-  if (normalizedText.includes(query)) return 100;
+  if (sameMatchUnit(query, normalizedText) || normalizedText.includes(query)) return 100;
   return normalizedText.split(/\s+/u).reduce(function (best, token) {
     return Math.max(best, tokenSimilarityPercent(query, token));
   }, 0);
 }
 
 function searchTermMatchesText(text, term, minimumSimilarity) {
-  const threshold = Number.isFinite(Number(minimumSimilarity))
-    ? Math.max(1, Math.min(100, Number(minimumSimilarity))) : 70;
-  return bestTermSimilarity(term, text) >= threshold;
+  return bestTermSimilarity(term, text) >= normalizedTopicSimilarityPercent(minimumSimilarity);
 }
 
 function topicMatches(query, title, description, minimumSimilarity) {
@@ -203,11 +246,12 @@ function topicRelevanceScore(query, title, description, minimumSimilarity) {
   let score = 0;
   if (phrase && titleText.includes(phrase)) score += 100;
   else if (phrase && descriptionText.includes(phrase)) score += 45;
+  const threshold = normalizedTopicSimilarityPercent(minimumSimilarity);
   for (const term of topicTerms(query)) {
     const titleSimilarity = bestTermSimilarity(term, title);
     const descriptionSimilarity = bestTermSimilarity(term, description);
-    if (titleSimilarity >= (Number(minimumSimilarity) || 75)) score += Math.round(titleSimilarity * 0.18);
-    else if (descriptionSimilarity >= (Number(minimumSimilarity) || 75)) score += Math.round(descriptionSimilarity * 0.06);
+    if (titleSimilarity >= threshold) score += Math.round(titleSimilarity * 0.18);
+    else if (descriptionSimilarity >= threshold) score += Math.round(descriptionSimilarity * 0.06);
   }
   if (topicMatches(query, title, description, minimumSimilarity)) score += 10;
   return score;
@@ -222,24 +266,6 @@ function isPlatformScopedQuery(query) {
   // parenthesis (for example "(site:x.com OR site:twitter.com)").
   // Use real regex whitespace escapes; double-escaped tokens look for "\\s".
   return /(?:^|[\s(])site:(?:www\.)?(?:facebook\.com|instagram\.com|tiktok\.com|t\.me|x\.com|twitter\.com|linkedin\.com|youtube\.com|pinterest\.com)/i.test(String(query || ""));
-}
-
-function hasOnlyGenericSocialSearchMetadata(title, description) {
-  const combined = stripMarkup(String(title || "") + " " + String(description || ""))
-    .toLowerCase()
-    .replace(/facebook|meta platforms?|log in|log on|sign up|see more|view more|join now|public group|group page|social network|photos?|videos?|posts?|people|community|communities|members?|groups?|pages?|profile|account|discover|search/gi, " ")
-    .replace(/[\p{P}\p{S}\p{N}]+/gu, " ")
-    .trim();
-  const meaningfulTokens = combined.match(/[\p{L}]{2,}/gu) || [];
-  // Search snippets often leave conjunctions and helper verbs after the
-  // Facebook boilerplate is removed (for example: "or ... to view ... and").
-  // Ignore those words, but keep descriptive terms such as "teacher" so an
-  // unrelated group title is never treated as generic metadata.
-  const genericEnglish = new Set(["a", "an", "the", "or", "to", "and", "of", "for", "on", "in", "at", "is", "are", "you", "your", "view", "see", "sign", "log", "join", "now", "with", "more", "from", "by", "as"]);
-  const specificTokens = meaningfulTokens.filter(function (token) {
-    return !genericEnglish.has(token);
-  });
-  return specificTokens.length === 0;
 }
 
 function parseAudienceCount(value) {
@@ -612,7 +638,7 @@ function extractDestinationLinks(value) {
 }
 
 
-function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTopic) {
+function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTopic, minimumSimilarityPercent) {
   // Keep parsing work bounded even when a directory returns a very large page.
   const source = decodeEntities(String(value || "").slice(0, MAX_DIRECTORY_HTML_BYTES));
   const lowerSource = source.toLowerCase();
@@ -624,7 +650,7 @@ function extractRelevantDestinationLinks(value, baseUrl, topicQuery, trustPageTo
     const text = stripMarkup(String(evidence || ""));
     const cleanLabel = stripMarkup(label || "");
     if (isUnsafeDirectoryCandidate(resolved, cleanLabel, text) ||
-        (!allowSourceTopic && !topicMatches(topicQuery, text, "")) || seen.has(resolved)) return;
+        (!allowSourceTopic && !topicMatches(topicQuery, text, "", minimumSimilarityPercent)) || seen.has(resolved)) return;
     seen.add(resolved);
     const usefulTitle = cleanLabel && !/^(?:join|join now|view|view profile|open|website|link|instagram|tiktok|telegram|facebook|follow)$/i.test(cleanLabel)
       ? cleanLabel.slice(0, 240) : "";
@@ -763,7 +789,7 @@ function parseTeleGroupsAudienceCount(text, topicQuery) {
   const count = Number(match[1].replace(/,/g, ""));
   return Number.isFinite(count) && count >= 0 && count <= 10000000000 ? count : null;
 }
-function extractTeleGroupsDirectory(value, baseUrl, topicQuery, targetType) {
+function extractTeleGroupsDirectory(value, baseUrl, topicQuery, targetType, minimumSimilarityPercent) {
   const source = decodeEntities(String(value || "").slice(0, MAX_DIRECTORY_HTML_BYTES));
   const lowerSource = source.toLowerCase();
   const results = [];
@@ -822,7 +848,7 @@ function extractTeleGroupsDirectory(value, baseUrl, topicQuery, targetType) {
     }
     // The URL is a category-specific group/channel listing; the topical page
     // itself supplies the topic classification, even when a card omits it.
-    if (!topicMatches(topicQuery, cardText, "") && !/\/category\//i.test(baseUrl)) continue;
+    if (!topicMatches(topicQuery, cardText, "", minimumSimilarityPercent) && !/\/category\//i.test(baseUrl)) continue;
     seen.add(canonical);
     results.push({
       title: (stripMarkup(match[2]) || handle).slice(0, 240),
@@ -873,7 +899,7 @@ function extractBoundedCardText(source, position, maxChars) {
   return stripMarkup(tail.slice(0, end));
 }
 
-function extractTikTokLeaderboard(value, baseUrl, topicQuery) {
+function extractTikTokLeaderboard(value, baseUrl, topicQuery, minimumSimilarityPercent) {
   const source = decodeEntities(String(value || "").slice(0, MAX_DIRECTORY_HTML_BYTES));
   const lowerSource = source.toLowerCase();
   const results = [];
@@ -944,7 +970,7 @@ function extractTikTokLeaderboard(value, baseUrl, topicQuery) {
     const nameBeforeMetric = afterHandle.split(/\b[\d][\d,.]*\s*(?:k|m|b)\b/i)[0].trim();
     const titleCandidate = cardTitle || beforeHandleClean || nameBeforeMetric || preferredTitleClean || ("@" + handle);
     const title = stripMarkup(titleCandidate);
-    if (!topicMatches(topicQuery, title, snippet)) return;
+    if (!topicMatches(topicQuery, title, snippet, minimumSimilarityPercent)) return;
     seen.add(canonical);
     results.push({
       title: (title || ("@" + handle)).slice(0, 240),
@@ -1003,7 +1029,7 @@ function extractTikTokLeaderboard(value, baseUrl, topicQuery) {
   }
   return results;
 }
-async function fetchNicheDirectoryResults(topic, platform, targetType, limit, diagnostics) {
+async function fetchNicheDirectoryResults(topic, platform, targetType, limit, diagnostics, minimumSimilarityPercent) {
   const sources = nicheDirectorySources(topic, platform, targetType);
   const results = [];
   const seen = new Set();
@@ -1018,10 +1044,10 @@ async function fetchNicheDirectoryResults(topic, platform, targetType, limit, di
       continue;
     }
     const candidates = source.kind === "telegroups"
-      ? extractTeleGroupsDirectory(html, source.url, topic, targetType)
+      ? extractTeleGroupsDirectory(html, source.url, topic, targetType, minimumSimilarityPercent)
       : source.kind === "tiktok-leaderboard"
-        ? extractTikTokLeaderboard(html, source.url, topic)
-        : extractRelevantDestinationLinks(html, source.url, topic, true);
+        ? extractTikTokLeaderboard(html, source.url, topic, minimumSimilarityPercent)
+        : extractRelevantDestinationLinks(html, source.url, topic, true, minimumSimilarityPercent);
     let accepted = 0;
     for (const candidate of candidates) {
       const rawUrl = typeof candidate === "string" ? candidate : candidate.url;
@@ -1357,7 +1383,7 @@ async function fetchFreeSerpSearchPage(query, topicQuery) {
   }
 }
 
-async function fetchRedditDestinationResults(query, platform, targetType, limit, diagnostics) {
+async function fetchRedditDestinationResults(query, platform, targetType, limit, diagnostics, minimumSimilarityPercent) {
   const labels = {
     facebook: "Facebook groups", instagram: "Instagram accounts", tiktok: "TikTok creators",
     telegram: targetType === "channel" ? "Telegram channels" : "Telegram groups",
@@ -1400,7 +1426,7 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
         const post = child && child.data ? child.data : {};
         const title = String(post.title || "").slice(0, 240);
         const body = String(post.selftext || "");
-        if (!topicMatches(query, title, body)) continue;
+        if (!topicMatches(query, title, body, minimumSimilarityPercent)) continue;
         const candidates = [String(post.url || ""), ...extractDestinationLinks(body)];
         for (const candidate of candidates) {
           const canonical = allowedDestinationUrl(candidate, platform, targetType);
@@ -1429,7 +1455,7 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
   return [];
 }
 
-async function fetchFacebookPublicGroups(query, limit, diagnostics) {
+async function fetchFacebookPublicGroups(query, limit, diagnostics, minimumSimilarityPercent) {
   const hosts = [
     { host: "www.facebook.com", userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" },
     { host: "m.facebook.com", userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36" },
@@ -1475,7 +1501,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
         if (!canonical || seen.has(canonical)) continue;
         const title = stripMarkup(match[2]).slice(0, 240);
         const snippet = stripMarkup(html.slice(Math.max(0, match.index - 250), match.index + match[0].length + 250)).slice(0, 600);
-        if (!topicMatches(query, title, snippet)) continue;
+        if (!topicMatches(query, title, snippet, minimumSimilarityPercent)) continue;
         seen.add(canonical);
         results.push({ title: title || "Facebook public group", url: canonical, snippet });
         if (results.length >= limit) break;
@@ -1486,7 +1512,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics) {
           if (!canonical || seen.has(canonical)) continue;
           const index = html.indexOf(rawUrl);
           const snippet = stripMarkup(html.slice(Math.max(0, index - 250), index + rawUrl.length + 250)).slice(0, 600);
-          if (!topicMatches(query, "", snippet)) continue;
+          if (!topicMatches(query, "", snippet, minimumSimilarityPercent)) continue;
           seen.add(canonical);
           results.push({ title: "Facebook public group", url: canonical, snippet });
           if (results.length >= limit) break;
@@ -1915,7 +1941,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // than the Facebook group URL itself, so returning here loses valid groups.
 
   if (allowFallback !== false && directResults.length < limit && platform !== "other" && isPlatformScopedQuery(query)) {
-    const nicheResults = await fetchNicheDirectoryResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
+    const nicheResults = await fetchNicheDirectoryResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics, minimumSimilarityPercent);
     for (const item of nicheResults) {
       if (directSeen.has(item.url)) continue;
       directSeen.add(item.url);
@@ -1951,7 +1977,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
         const hasTopicEvidence = topicMatches(
-          relevanceQuery, String(item.title || "") + " " + sourceUrl, item.snippet
+          relevanceQuery, String(item.title || "") + " " + sourceUrl, item.snippet, minimumSimilarityPercent
         );
         if (canonical && hasTopicEvidence && !directSeen.has(canonical)) {
           directSeen.add(canonical);
@@ -2005,7 +2031,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     if (entry.html) {
       candidates = extractRelevantDestinationLinks(
         entry.html, entry.source.url, relevanceQuery,
-        entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group"
+        entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group", minimumSimilarityPercent
       );
     }
 
@@ -2021,7 +2047,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         ].join("\n");
         candidates = extractRelevantDestinationLinks(
           contextText, entry.source.url, relevanceQuery,
-          entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group"
+          entry.source.topic_evidence_from_index === true && platform === "facebook" && targetType === "group", minimumSimilarityPercent
         );
       }
     }
@@ -2123,7 +2149,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     });
     for (const entry of directoryHtml) {
       if (!entry.html) continue;
-      const candidates = extractRelevantDestinationLinks(entry.html, entry.source.url, relevanceQuery);
+      const candidates = extractRelevantDestinationLinks(entry.html, entry.source.url, relevanceQuery, undefined, minimumSimilarityPercent);
       for (const candidate of candidates) {
         const rawUrl = typeof candidate === "string" ? candidate : candidate.url;
         const canonical = allowedDestinationUrl(rawUrl, platform, targetType);
@@ -2142,7 +2168,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   }
   if (allowFallback !== false && directResults.length < limit && platform === "facebook" && targetType === "group" &&
       !expensiveProviderAlreadyTried("Reddit") && (!scopedFacebookGroupQuery || directResults.length === 0)) {
-    const redditResults = await fetchRedditDestinationResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics);
+    const redditResults = await fetchRedditDestinationResults(relevanceQuery, platform, targetType, limit - directResults.length, diagnostics, minimumSimilarityPercent);
     for (const item of redditResults) {
       if (directSeen.has(item.url)) continue;
       directSeen.add(item.url);
@@ -2153,7 +2179,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   if (allowFallback !== false && directResults.length < limit && platform === "facebook" &&
       !expensiveProviderAlreadyTried("Facebook public search") &&
       (!scopedFacebookGroupQuery || directResults.length === 0)) {
-    const facebookResults = await fetchFacebookPublicGroups(relevanceQuery, limit - directResults.length, diagnostics);
+    const facebookResults = await fetchFacebookPublicGroups(relevanceQuery, limit - directResults.length, diagnostics, minimumSimilarityPercent);
     for (const item of facebookResults) {
       if (directSeen.has(item.url)) continue;
       directSeen.add(item.url);
