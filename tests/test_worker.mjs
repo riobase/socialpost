@@ -170,6 +170,15 @@ test("Arabic post typo matching uses the user threshold and 20 percent coverage"
     assert.equal(body.returned, 1);
     assert.match(body.results[0].url, /123456/);
     assert.ok(seenQueries.some((q) => q.includes("شغْل")));
+    const strictParams = new URLSearchParams({
+      q: "شغْل", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", match_percent: "20", similarity_percent: "90",
+      target_url: "https://www.facebook.com/groups/iraq-work/", target_name: "Iraq Work"
+    });
+    const strictResponse = await worker.fetch(new Request("https://worker.example/api/discover?" + strictParams, origin));
+    const strictBody = await strictResponse.json();
+    assert.equal(strictResponse.status, 200, JSON.stringify(strictBody));
+    assert.equal(strictBody.returned, 0, "higher user-selected similarity must reject a lower-similarity typo match");
   } finally { globalThis.fetch = originalFetch; }
 });
 

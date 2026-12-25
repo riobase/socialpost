@@ -146,12 +146,12 @@
 <section class="card workflowCard searchStepCard">
 <div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
 <div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum word match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Minimum share of the query words that must appear in a post.</small></div></div>
+<div class="row similarityRow"><div class="field"><label for="topicSimilarity">Minimum topic similarity (%)</label><input id="topicSimilarity" type="number" min="1" max="100" step="1" value="70" inputmode="numeric" onchange="saveTopicSimilarity()"><small>Same matching rules for Arabic, English, Chinese, and other scripts. Lower values accept more spelling differences.</small></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
 <div class="field countfield" id="searchCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
 <div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search</button></div></div>
-<div class="row similarityRow"><div class="field"><label for="topicSimilarity">Minimum topic similarity (%)</label><input id="topicSimilarity" type="number" min="1" max="100" step="1" value="70" inputmode="numeric" onchange="saveTopicSimilarity()"><small>Same matching rules for Arabic, English, Chinese, and other scripts. Lower values accept more spelling differences.</small></div></div>
 <div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div>
 <div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
 <div id="searchMsg" class="small muted" aria-live="polite"></div>
@@ -424,8 +424,8 @@ async function fetchDiscoveryJson(params,timeoutMs){
  throw firstError||new Error('Search request failed.');
 }
 function topicSimilaritySetting(){
- var input=$('topicSimilarity'),value=Number(input&&input.value||localStorage.getItem(SIMILARITY_KEY)||75);
- return Number.isInteger(value)?Math.max(1,Math.min(100,value)):75;
+ var input=$('topicSimilarity'),value=Number(input&&input.value||localStorage.getItem(SIMILARITY_KEY)||70);
+ return Number.isInteger(value)?Math.max(1,Math.min(100,value)):70;
 }
 function saveTopicSimilarity(){
  var value=topicSimilaritySetting();
@@ -587,7 +587,7 @@ async function searchPostsInDestination(index){
  var matchPercent=Math.max(1,Math.min(100,Number($('postMatchPercent').value)||20));
  $('searchMsg').textContent='Searching matching public posts in '+(destination.title||'this Facebook Group')+'…';
  try{
-  var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:'group',limit:String(limit),match_percent:String(matchPercent),target_url:destination.url,target_name:destination.title||destination.url});
+  var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:'group',limit:String(limit),match_percent:String(matchPercent),similarity_percent:String(topicSimilaritySetting()),target_url:destination.url,target_name:destination.title||destination.url});
   var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
   if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
   searchResults=(data.results||[]).map(function(post){return Object.assign({},post,{kind:'post',platform:'facebook',type:'group',target_name:destination.title||destination.url})});
