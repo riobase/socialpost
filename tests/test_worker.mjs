@@ -2199,7 +2199,7 @@ test("scoped Facebook group search uses Reddit when Bing has no usable links and
   };
   try {
     const params = new URLSearchParams({
-      q: "ارملة", platform: "facebook", type: "group", limit: "10"
+      q: "أرامل", platform: "facebook", type: "group", limit: "10"
     });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
