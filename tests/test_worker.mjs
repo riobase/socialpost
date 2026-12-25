@@ -158,8 +158,8 @@ test("Arabic post typo matching uses the user threshold and 20 percent coverage"
   };
   try {
     const params = new URLSearchParams({
-      q: "شغْل", mode: "posts", platform: "facebook", type: "group",
-      limit: "10", match_percent: "20", similarity_percent: "70", target_url: "https://www.facebook.com/groups/iraq-work/",
+      q: "شغْر", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", match_percent: "20", similarity_percent: "60", target_url: "https://www.facebook.com/groups/iraq-work/",
       target_name: "Iraq Work"
     });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
@@ -169,9 +169,9 @@ test("Arabic post typo matching uses the user threshold and 20 percent coverage"
     assert.equal(body.post_search_diagnostics.minimum_word_matches, 1);
     assert.equal(body.returned, 1);
     assert.match(body.results[0].url, /123456/);
-    assert.ok(seenQueries.some((q) => q.includes("شغْل")));
+    assert.ok(seenQueries.some((q) => q.includes("شغْر")));
     const strictParams = new URLSearchParams({
-      q: "شغْل", mode: "posts", platform: "facebook", type: "group",
+      q: "شغْر", mode: "posts", platform: "facebook", type: "group",
       limit: "10", match_percent: "20", similarity_percent: "90",
       target_url: "https://www.facebook.com/groups/iraq-work/", target_name: "Iraq Work"
     });
