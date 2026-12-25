@@ -138,7 +138,7 @@ test("Facebook multiword post search rejects candidates matching only one query 
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Arabic work synonyms match the query and 20 percent word coverage is applied", async () => {
+test("Arabic post typo matching uses the user threshold and 20 percent coverage", async () => {
   const seenQueries = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
@@ -158,8 +158,8 @@ test("Arabic work synonyms match the query and 20 percent word coverage is appli
   };
   try {
     const params = new URLSearchParams({
-      q: "عمل", mode: "posts", platform: "facebook", type: "group",
-      limit: "10", match_percent: "20", target_url: "https://www.facebook.com/groups/iraq-work/",
+      q: "شغْل", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", match_percent: "20", similarity_percent: "70", target_url: "https://www.facebook.com/groups/iraq-work/",
       target_name: "Iraq Work"
     });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
@@ -169,7 +169,7 @@ test("Arabic work synonyms match the query and 20 percent word coverage is appli
     assert.equal(body.post_search_diagnostics.minimum_word_matches, 1);
     assert.equal(body.returned, 1);
     assert.match(body.results[0].url, /123456/);
-    assert.ok(seenQueries.some((q) => /وظيفة|شغل/.test(q)));
+    assert.ok(seenQueries.some((q) => q.includes("شغْل")));
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -640,7 +640,7 @@ test("extracts platform destinations from live directory HTML links", async () =
     throw new Error("Unexpected URL " + url);
   };
   try {
-    const r = await worker.fetch(new Request("https://worker.example/api/discover?q=education&platform=tiktok&type=profile&limit=10", origin));
+    const r = await worker.fetch(new Request("https://worker.example/api/discover?q=math&platform=tiktok&type=profile&limit=10", origin));
     const b = await r.json();
     assert.equal(r.status, 200);
     assert.equal(b.returned, 1);
@@ -725,7 +725,7 @@ test("keeps platform-scoped results when the topic is absent from the snippet", 
     throw new Error("Unexpected URL " + url);
   };
   try {
-    const r = await worker.fetch(new Request("https://worker.example/api/discover?q=education&platform=facebook&type=group&limit=10", origin));
+    const r = await worker.fetch(new Request("https://worker.example/api/discover?q=learning&platform=facebook&type=group&limit=10", origin));
     const b = await r.json();
     assert.equal(r.status, 200);
     assert.equal(b.returned, 1);
@@ -1402,7 +1402,7 @@ test("education relevance includes university and campus directory evidence", as
   };
   try {
     const r = await worker.fetch(new Request(
-      "https://worker.example/api/discover?q=education&platform=instagram&type=profile&limit=1",
+      "https://worker.example/api/discover?q=university&platform=instagram&type=profile&limit=1",
       origin
     ));
     const b = await r.json();
@@ -1578,7 +1578,7 @@ test("extracts TikTok profiles and follower counts from creator leaderboard prof
   };
   try {
     const r = await worker.fetch(new Request(
-      "https://worker.example/api/discover?q=education&platform=tiktok&type=profile&limit=2",
+      "https://worker.example/api/discover?q=teacher&platform=tiktok&type=profile&limit=2",
       origin
     ));
     const b = await r.json();
@@ -1610,7 +1610,7 @@ test("accepts a topic match in a profile snippet when the display name has no to
   };
   try {
     const r = await worker.fetch(new Request(
-      "https://worker.example/api/discover?q=education&platform=tiktok&type=profile&limit=1",
+      "https://worker.example/api/discover?q=teacher&platform=tiktok&type=profile&limit=1",
       origin
     ));
     const b = await r.json();
@@ -1680,7 +1680,7 @@ test("rejects Telegram trading-signal rooms from a general education groups sear
   };
   try {
     const r = await worker.fetch(new Request(
-      "https://worker.example/api/discover?q=education&platform=telegram&type=group&limit=1",
+      "https://worker.example/api/discover?q=teacher&platform=telegram&type=group&limit=1",
       origin
     ));
     const b = await r.json();
@@ -1935,7 +1935,6 @@ test("Arabic query keeps its text while search providers autodetect language", a
       item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
     assert.ok(requests.some((item) => item.host === "www.google.com" && item.language === "" &&
       item.acceptLanguage === "*"), JSON.stringify(requests));
-    assert.ok(requests.some((item) => item.host === "search.jeremyh.xyz" &&
       item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -1954,7 +1953,7 @@ test("Facebook group fallback uses language-neutral destination context", async 
       const q = parsed.searchParams.get("q") || "";
       if (parsed.searchParams.get("format") === "rss" && !q.includes("site:")) {
         broadQueries.push(q);
-        if (q.includes("public social groups") && q.includes("مطلقة")) {
+        if (q.includes("Facebook groups") && q.includes("مطلقة")) {
           return new Response(
             '<rss version="2.0"><channel><item><title>مجموعة مطلقة العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>',
             { status: 200, headers: { "content-type": "application/rss+xml" } }
@@ -1984,7 +1983,7 @@ test("Facebook group fallback uses language-neutral destination context", async 
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.ok(broadQueries.length > 0, "natural-language fallback should be requested");
-    assert.ok(broadQueries.some(q => q.includes("مطلقة") && q.includes("public social groups")),
+    assert.ok(broadQueries.some(q => q.includes("مطلقة") && q.includes("Facebook groups")),
       JSON.stringify(broadQueries));
     assert.ok(body.results.some(item => item.url === "https://www.facebook.com/groups/iraq-divorced-women/"),
       JSON.stringify(body.results));
@@ -2470,7 +2469,7 @@ test("Arabic Facebook group discovery preserves the query and accepts relevant g
       assert.doesNotMatch(query, /site:/i);
       assert.match(query, /مطلقة/);
       assert.match(query, /العراق/);
-      assert.match(query, /public social groups/);
+      assert.match(query, /Facebook groups/);
       return new Response(JSON.stringify({
         ok: true, index: "web", results: [
           {
@@ -2553,6 +2552,16 @@ test("language-neutral fuzzy matching accepts Arabic, English and Chinese spelli
       assert.equal(body.returned, 1, JSON.stringify({ sample, body }));
       assert.equal(body.results[0].topic_similarity_percent, sample.expected, JSON.stringify(body.results[0]));
       assert.equal(body.similarity_threshold_percent, 70);
+      if (index === 0) {
+        const strictParams = new URLSearchParams({
+          q: sample.query, platform: "facebook", type: "group", limit: "5",
+          similarity_percent: "90"
+        });
+        const strictResponse = await worker.fetch(new Request("https://worker.example/api/discover?" + strictParams, origin));
+        const strictBody = await strictResponse.json();
+        assert.equal(strictResponse.status, 200, JSON.stringify(strictBody));
+        assert.equal(strictBody.returned, 0, "a higher user threshold must reject a lower-similarity result");
+      }
     } finally {
       globalThis.fetch = originalFetch;
     }

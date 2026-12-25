@@ -108,25 +108,20 @@ function searchAcceptLanguage() {
 }
 
 function topicTerms(query) {
-  const generic = new Set([
-    "facebook","instagram","tiktok","telegram","twitter","linkedin","youtube","pinterest","x",
-    "public","group","groups","page","pages","profile","profiles","account","accounts",
-    "creator","creators","channel","channels","community","communities","influencer","influencers",
-    "directory","directories","list","lists","join","links","follow","best","top","find","search"
-  ]);
+  // No stop-word, synonym, transliteration, or topic dictionary: every
+  // Unicode letter/number token supplied by the user is treated uniformly.
   return (String(query || "")
     .replace(/site:\S+/gi, " ")
     .normalize("NFKC")
     .toLowerCase()
-    .match(/[\p{L}\p{M}\p{N}]+/gu) || [])
-    .filter(function (word) { return !generic.has(word); });
+    .match(/[\p{L}\p{M}\p{N}]+/gu) || []);
 }
 
 function normalizeMatchText(value) {
   return String(value || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\p{M}\p{Cf}]/gu, "")
+    .replace(/\p{Cf}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
@@ -179,7 +174,7 @@ function bestTermSimilarity(term, text) {
 
 function searchTermMatchesText(text, term, minimumSimilarity) {
   const threshold = Number.isFinite(Number(minimumSimilarity))
-    ? Math.max(1, Math.min(100, Number(minimumSimilarity))) : 75;
+    ? Math.max(1, Math.min(100, Number(minimumSimilarity))) : 70;
   return bestTermSimilarity(term, text) >= threshold;
 }
 
@@ -1324,7 +1319,7 @@ async function fetchFreeSerpSearchPage(query, topicQuery) {
   const naturalQuery = scopedQuery
     .replace(/^\s*site:facebook\.com\/groups\b/i, "")
     .trim();
-  const searchQuery = [naturalQuery, "public social groups"].filter(Boolean).join(" ").slice(0, 480);
+  const searchQuery = [naturalQuery, "Facebook groups"].filter(Boolean).join(" ").slice(0, 480);
   const url = new URL("https://freeserp.ai/api.php");
   url.searchParams.set("index", "web");
   url.searchParams.set("q", searchQuery);
@@ -1789,7 +1784,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
   // FreeSerp Global is a keyless full-web index. Its documented query is
   // full-text search, not a Google SERP parser; the fetcher removes the
-  // unsupported site: operator and asks for Arabic-language pages when apt.
+  // unsupported site: operator and lets the provider detect the query language.
   if (allowFallback !== false && facebookGroupSearch && directResults.length === 0 &&
       !expensiveProviderAlreadyTried("FreeSerp search")) {
     try {
@@ -1845,7 +1840,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
         // Bing has already searched the exact site:facebook.com/groups + topic query.
         // Facebook often hides group names and snippets from public indexes, so a
-        // second text-match filter discards valid scoped results (especially Arabic).
+        // second text-match filter discards valid scoped results when snippets are sparse.
         // Trust the platform-validated group URL from this exact scoped SERP; the
         // user's topic remains in the upstream query and Bing's relevance ordering.
         const exactScopedIndexMatch = !!trustScopedBingResults &&
@@ -1874,7 +1869,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // If Bing ignores the site: operator, retry with neutral destination context.
   // The user's original query is preserved regardless of writing system.
   if (allowFallback !== false && facebookGroupSearch && directResults.length === 0) {
-    const broadQuery = [relevanceQuery, "public social groups"]
+    const broadQuery = [relevanceQuery, "Facebook groups"]
       .filter(Boolean).join(" ").slice(0, 480);
     try {
       const broadResults = await fetchFallbackSearchPage("bing", broadQuery);
@@ -1935,7 +1930,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
   // Use one free, keyless HTML search fallback for Facebook Groups when
   // Purili and Bing have no relevant destination. Try it only once per request,
-  // even when the Arabic spelling-expansion pass runs, to keep latency bounded.
+  // even when broader destination-context passes run, to keep latency bounded.
   const duckDuckGoAlreadyTried = Array.isArray(diagnostics) &&
     diagnostics.some(function (attempt) { return /duckduckgo/i.test(attempt.provider); });
   if (platform === "facebook" && targetType === "group" &&
@@ -2423,13 +2418,15 @@ function facebookPostUrlForTarget(value, target) {
   return parsed.href;
 }
 
-function postQueryMatches(query, title, snippet, matchPercent) {
+function postQueryMatches(query, title, snippet, matchPercent, minimumSimilarityPercent) {
   const terms = topicTerms(query);
   if (!terms.length) return false;
   const haystack = (String(title || "") + " " + String(snippet || "")).toLowerCase().replace(/\s+/g, " ");
   const percent = Number.isFinite(Number(matchPercent)) ? Math.max(1, Math.min(100, Number(matchPercent))) : 20;
   const requiredMatches = Math.max(1, Math.ceil(terms.length * percent / 100));
-  const matchedTerms = terms.filter(function (term) { return searchTermMatchesText(haystack, term); }).length;
+  const matchedTerms = terms.filter(function (term) {
+    return searchTermMatchesText(haystack, term, minimumSimilarityPercent);
+  }).length;
   return matchedTerms >= requiredMatches;
 }
 
@@ -2689,7 +2686,7 @@ function facebookPostMetadata(html, query) {
   };
 }
 
-async function discoverFacebookPosts(query, target, requestedLimit, matchPercent, env) {
+async function discoverFacebookPosts(query, target, requestedLimit, matchPercent, minimumSimilarityPercent, env) {
   let targetUrl;
   try { targetUrl = new URL(target.url); } catch (_) { throw new Error("The selected Facebook destination URL is invalid."); }
   const host = targetUrl.hostname.toLowerCase().replace(/^www\./, "");
@@ -2718,7 +2715,7 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
       if (!canonical) { diagnostics.wrong_destination_or_not_post++; continue; }
       diagnostics.facebook_post_urls++;
       if (candidateSeen.has(canonical)) { diagnostics.duplicate_urls++; continue; }
-      if (!postQueryMatches(query, item.title, item.snippet, matchPercent)) { diagnostics.phrase_mismatch++; continue; }
+      if (!postQueryMatches(query, item.title, item.snippet, matchPercent, minimumSimilarityPercent)) { diagnostics.phrase_mismatch++; continue; }
       candidateSeen.add(canonical);
       candidates.push(Object.assign({}, item, { url: canonical }));
     }
@@ -2741,13 +2738,13 @@ async function discoverFacebookPosts(query, target, requestedLimit, matchPercent
     const title = details.title || (isFacebookLoginWallText(item.title) ? "" : item.title) || "Facebook public post";
     // When the public page exposes the post body, verify that body too. Do not display
     // an unrelated page body just because an index snippet happened to contain the keyword.
-    if (details.post_text && !postQueryMatches(query, title, details.post_text, matchPercent)) {
+    if (details.post_text && !postQueryMatches(query, title, details.post_text, matchPercent, minimumSimilarityPercent)) {
       hydratedPhraseMismatches++;
       return null;
     }
     const excerpt = details.post_excerpt || snippet;
     const postText = details.post_text || excerpt || "";
-    if (!details.post_text && excerpt && !postQueryMatches(query, title, excerpt, matchPercent)) {
+    if (!details.post_text && excerpt && !postQueryMatches(query, title, excerpt, matchPercent, minimumSimilarityPercent)) {
       hydratedPhraseMismatches++;
       return null;
     }
@@ -2880,6 +2877,10 @@ export default {
     const platform = String(url.searchParams.get("platform") || "facebook").toLowerCase();
     const targetType = String(url.searchParams.get("type") || "group").toLowerCase();
     const requestedLimit = Number(url.searchParams.get("limit") || "20");
+    const minimumSimilarityPercent = Number(url.searchParams.get("similarity_percent") || "70");
+    if (!Number.isInteger(minimumSimilarityPercent) || minimumSimilarityPercent < 1 || minimumSimilarityPercent > 100) {
+      return responseJson({ error: "Topic similarity must be between 1 and 100 percent." }, 400, origin);
+    }
 
     if (!query) return responseJson({ error: "Enter a search topic." }, 400, origin);
     if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 300) {
@@ -2902,7 +2903,7 @@ export default {
         return responseJson({ error: "A Facebook Group, Page, or public profile destination is required." }, 400, origin);
       }
       try {
-        const payload = await discoverFacebookPosts(query, target, requestedLimit, matchPercent, env);
+        const payload = await discoverFacebookPosts(query, target, requestedLimit, matchPercent, minimumSimilarityPercent, env);
         return responseJson(payload, 200, origin);
       } catch (error) {
         return responseJson({
@@ -2910,11 +2911,6 @@ export default {
           detail: String(error && error.message ? error.message : "Public post search failed").slice(0, 300)
         }, 502, origin);
       }
-    }
-
-    const minimumSimilarityPercent = Number(url.searchParams.get("similarity_percent") || "75");
-    if (!Number.isInteger(minimumSimilarityPercent) || minimumSimilarityPercent < 1 || minimumSimilarityPercent > 100) {
-      return responseJson({ error: "Topic similarity must be between 1 and 100 percent." }, 400, origin);
     }
 
     const scope = SEARCH_SCOPES[platform + ":" + targetType];
