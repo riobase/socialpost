@@ -103,42 +103,8 @@ function unwrapSearchUrl(value) {
   }
 }
 
-function arabicTopicVariantQuery(query) {
-  // Search the user's exact Arabic spelling first, then try common spelling
-  // and singular/plural forms if the exact pass returns too few destinations.
-  const terms = topicTerms(query);
-  if (terms.length === 1 && /\p{Script=Arabic}/u.test(terms[0])) {
-    const targetVariants = new Set(arabicSearchVariants(terms[0]));
-    for (const group of ARABIC_TOPIC_EXPANSION_GROUPS) {
-      const groupVariants = new Set(group.flatMap(function (word) { return arabicSearchVariants(word); }));
-      if (Array.from(targetVariants).some(function (variant) { return groupVariants.has(variant); })) {
-        return "(" + group.map(function (word) { return JSON.stringify(word); }).join(" OR ") + ")";
-      }
-    }
-  }
-  // Do not inject English topic synonyms. Search engines receive the user's
-  // own topic words; the general fallback adds platform context separately.
-  return "";
-}
-
-function searchLanguageForQuery(query) {
-  return /[\u0600-\u06FF]/u.test(String(query || "")) ? "ar" : "en";
-}
-function searchAcceptLanguage(query) {
-  return searchLanguageForQuery(query) === "ar" ? "ar,en;q=0.9" : "en-US,en;q=0.9";
-}
-function arabicSearchLocationVariant(location) {
-  return String(location || "").trim()
-    .replace(/\b(?:republic\s+of\s+iraq|iraq)\b/gi, "العراق")
-    .replace(/\b(?:al[\s-]+)?najaf\b/gi, "النجف")
-    .replace(/\bbaghdad\b/gi, "بغداد")
-    .replace(/\bkarbala\b/gi, "كربلاء")
-    .replace(/\bbasra\b/gi, "البصرة")
-    .replace(/\bmosul\b/gi, "الموصل")
-    .replace(/\berbil\b/gi, "أربيل")
-    .replace(/\bduhok\b/gi, "دهوك")
-    .replace(/\bsulaymaniyah\b/gi, "السليمانية")
-    .replace(/\s+/g, " ").trim();
+function searchAcceptLanguage() {
+  return "*";
 }
 
 function topicTerms(query) {
@@ -146,105 +112,114 @@ function topicTerms(query) {
     "facebook","instagram","tiktok","telegram","twitter","linkedin","youtube","pinterest","x",
     "public","group","groups","page","pages","profile","profiles","account","accounts",
     "creator","creators","channel","channels","community","communities","influencer","influencers",
-    "directory","directories","list","lists","join","links","follow","best","top","find",
-    "search","near","for","the","and","with","from","to","of","in","on","at","a","an","or",
-    "في","من","على","الى","إلى","عن","مع","هذا","هذه","ذلك","تلك","التي","الذي","هو","هي"
+    "directory","directories","list","lists","join","links","follow","best","top","find","search"
   ]);
   return (String(query || "")
     .replace(/site:\S+/gi, " ")
     .normalize("NFKC")
     .toLowerCase()
     .match(/[\p{L}\p{M}\p{N}]+/gu) || [])
-    .filter(function (word) {
-      const arabic = /\p{Script=Arabic}/u.test(word);
-      const length = Array.from(word.replace(/[\p{M}]/gu, "")).length;
-      return (arabic ? length >= 2 : length > 2) && !generic.has(word);
-    });
+    .filter(function (word) { return !generic.has(word); });
 }
 
-function arabicSearchKey(value) {
+function normalizeMatchText(value) {
   return String(value || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ى/g, "ي")
-    .replace(/^ال/, "")
-    .replace(/(?:ة|ات|ون|ين|ان)$/g, "")
-    .replace(/ا/g, "");
+    .replace(/[\p{M}\p{Cf}]/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 }
 
-function arabicSearchVariants(value) {
-  const base = arabicSearchKey(value);
-  const variants = new Set([base]);
-  const prefixes = ["وال","بال","كال","فال","لل","ال","و","ف","ب","ك","ل"];
-  const suffixes = ["يات","ات","ون","ين","ان","هما","هم","هن","ها","ية","يه","ه","ة","ي"];
-  let current = String(value || "").normalize("NFKC").toLowerCase()
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g,"ا").replace(/ى/g,"ي");
-  for (let pass = 0; pass < 3; pass++) {
-    const prefix = prefixes.find(function (item) { return current.startsWith(item) && current.length - item.length >= 3; });
-    if (prefix) current = current.slice(prefix.length);
-    const suffix = suffixes.find(function (item) { return current.endsWith(item) && current.length - item.length >= 3; });
-    if (suffix) current = current.slice(0, -suffix.length);
-    variants.add(arabicSearchKey(current));
+function damerauLevenshtein(left, right) {
+  const a = Array.from(left), b = Array.from(right);
+  const rows = Array.from({ length: a.length + 1 }, function () {
+    return Array(b.length + 1).fill(0);
+  });
+  for (let i = 0; i <= a.length; i++) rows[i][0] = i;
+  for (let j = 0; j <= b.length; j++) rows[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + cost);
+      }
+    }
   }
-  return Array.from(variants).filter(function (item) { return item.length >= 2; });
+  return rows[a.length][b.length];
 }
 
-const ARABIC_SYNONYM_GROUPS = [
-  ["عمل", "اعمال", "أعمال", "شغل", "وظيفة", "وظائف", "مهنة", "مهن", "توظيف", "تشغيل", "دوام", "موظف", "موظفين", "عامل", "عمال", "عاملين"]
-];
-
-// These are spelling and grammatical variants of the same topic, not broad
-// semantic guesses. They help search indexes find groups named in plural form.
-const ARABIC_TOPIC_EXPANSION_GROUPS = [
-  ["ارملة", "أرملة", "ارمله", "أرمله", "ارامل", "أرامل"],
-  ["مطلقة", "مطلقه", "المطلقة", "المطلقه", "مطلقات", "المطلقات"]
-];
-
-function arabicSynonymGroupForTerm(term) {
-  const termVariants = new Set(arabicSearchVariants(term));
-  // Apply the same Arabic spelling/plural families used to expand search
-  // queries when checking result titles and snippets. Previously discovery
-  // searched for أرامل but the relevance filter only accepted أرملة, so
-  // valid indexed group links were discarded after Bing returned them.
-  for (const group of ARABIC_SYNONYM_GROUPS.concat(ARABIC_TOPIC_EXPANSION_GROUPS)) {
-    const groupVariants = new Set(group.flatMap(function (word) { return arabicSearchVariants(word); }));
-    if (Array.from(termVariants).some(function (variant) { return groupVariants.has(variant); })) return group;
+function tokenSimilarityPercent(queryToken, candidateToken) {
+  const query = Array.from(queryToken), candidate = Array.from(candidateToken);
+  if (!query.length || !candidate.length) return 0;
+  if (candidateToken.includes(queryToken)) return 100;
+  let best = 0;
+  const minSize = Math.max(1, query.length - 1);
+  const maxSize = Math.min(candidate.length, query.length + 1);
+  for (let size = minSize; size <= maxSize; size++) {
+    for (let start = 0; start + size <= candidate.length; start++) {
+      const window = candidate.slice(start, start + size).join("");
+      const score = Math.round((1 - damerauLevenshtein(queryToken, window) / Math.max(query.length, size)) * 100);
+      if (score > best) best = score;
+    }
   }
-  return [term];
+  return Math.max(0, best);
 }
 
-function arabicMatchVariants(term) {
-  return new Set(arabicSynonymGroupForTerm(term).flatMap(function (word) {
-    return arabicSearchVariants(word);
-  }));
+function bestTermSimilarity(term, text) {
+  const query = normalizeMatchText(term);
+  const normalizedText = normalizeMatchText(text);
+  if (!query || !normalizedText) return 0;
+  if (normalizedText.includes(query)) return 100;
+  return normalizedText.split(/\s+/u).reduce(function (best, token) {
+    return Math.max(best, tokenSimilarityPercent(query, token));
+  }, 0);
 }
 
-function searchTermMatchesText(text, term) {
-  const haystack = String(text || "").toLowerCase();
-  if (/\p{Script=Arabic}/u.test(term)) {
-    const expected = arabicMatchVariants(term);
-    if (!expected.size) return false;
-    const tokens = haystack.match(/[\p{Script=Arabic}\p{M}\p{N}]+/gu) || [];
-    return tokens.some(function (token) {
-      return Array.from(arabicMatchVariants(token)).some(function (variant) { return expected.has(variant); });
-    });
+function searchTermMatchesText(text, term, minimumSimilarity) {
+  const threshold = Number.isFinite(Number(minimumSimilarity))
+    ? Math.max(1, Math.min(100, Number(minimumSimilarity))) : 75;
+  return bestTermSimilarity(term, text) >= threshold;
+}
+
+function topicMatches(query, title, description, minimumSimilarity) {
+  const terms = topicTerms(query);
+  if (!terms.length) return false;
+  const combined = String(title || "") + " " + String(description || "");
+  return terms.every(function (term) {
+    return searchTermMatchesText(combined, term, minimumSimilarity);
+  });
+}
+
+function topicSimilarityPercent(query, title, description) {
+  const terms = topicTerms(query);
+  if (!terms.length) return 0;
+  const combined = String(title || "") + " " + String(description || "");
+  return Math.round(terms.reduce(function (sum, term) {
+    return sum + bestTermSimilarity(term, combined);
+  }, 0) / terms.length);
+}
+
+function topicRelevanceScore(query, title, description, minimumSimilarity) {
+  const phrase = normalizeMatchText(query);
+  const titleText = normalizeMatchText(title);
+  const descriptionText = normalizeMatchText(description);
+  let score = 0;
+  if (phrase && titleText.includes(phrase)) score += 100;
+  else if (phrase && descriptionText.includes(phrase)) score += 45;
+  for (const term of topicTerms(query)) {
+    const titleSimilarity = bestTermSimilarity(term, title);
+    const descriptionSimilarity = bestTermSimilarity(term, description);
+    if (titleSimilarity >= (Number(minimumSimilarity) || 75)) score += Math.round(titleSimilarity * 0.18);
+    else if (descriptionSimilarity >= (Number(minimumSimilarity) || 75)) score += Math.round(descriptionSimilarity * 0.06);
   }
-  if (haystack.includes(term)) return true;
-  if (term.length >= 7 && haystack.includes(term.slice(0, 5))) return true;
-  if (term === "education") return /educat|teacher|school|classroom|learn|academic|teach|\btech\b|technology|college|universit|student|faculty|professor|campus|tutor|lesson|coursework/i.test(haystack);
-  return false;
+  if (topicMatches(query, title, description, minimumSimilarity)) score += 10;
+  return score;
 }
 
 function facebookPostSearchKeyword(query) {
-  const trimmed = String(query || "").trim();
-  const terms = topicTerms(trimmed);
-  if (terms.length === 1 && /\p{Script=Arabic}/u.test(terms[0])) {
-    const alternatives = arabicSynonymGroupForTerm(terms[0]);
-    if (alternatives.length > 1) return "(" + alternatives.map(function (word) { return JSON.stringify(word); }).join(" OR ") + ")";
-  }
-  return trimmed;
+  return String(query || "").trim();
 }
 
 function isPlatformScopedQuery(query) {
@@ -266,43 +241,10 @@ function hasOnlyGenericSocialSearchMetadata(title, description) {
   // Ignore those words, but keep descriptive terms such as "teacher" so an
   // unrelated group title is never treated as generic metadata.
   const genericEnglish = new Set(["a", "an", "the", "or", "to", "and", "of", "for", "on", "in", "at", "is", "are", "you", "your", "view", "see", "sign", "log", "join", "now", "with", "more", "from", "by", "as"]);
-  const genericArabic = new Set(["مجموعة", "عام", "عامة", "انضم", "انضمام", "تسجيل", "الدخول", "المزيد", "عرض", "صور", "فيديو", "منشورات"]);
   const specificTokens = meaningfulTokens.filter(function (token) {
-    return !genericEnglish.has(token) && !genericArabic.has(token);
+    return !genericEnglish.has(token);
   });
   return specificTokens.length === 0;
-}
-
-function topicMatches(query, title, description) {
-  const terms = topicTerms(query);
-  if (!terms.length) return false;
-  const phrase = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const titleText = String(title || "").toLowerCase();
-  const descriptionText = String(description || "").toLowerCase();
-  if (phrase && (titleText + " " + descriptionText).includes(phrase)) return true;
-  const titleMatches = terms.filter(function (term) { return searchTermMatchesText(titleText, term); }).length;
-  const descriptionMatches = terms.filter(function (term) { return searchTermMatchesText(descriptionText, term); }).length;
-  // Every meaningful search word must appear in the destination title or its description.
-  return titleMatches === terms.length || titleMatches + descriptionMatches === terms.length;
-}
-
-// Relevance is a ranking signal, not a hard eligibility filter. Public search
-// engines may return semantically relevant profiles whose display name or
-// snippet does not repeat the user's exact words.
-function topicRelevanceScore(query, title, description) {
-  const phrase = String(query || "").trim().toLowerCase();
-  const titleText = String(title || "").toLowerCase();
-  const descriptionText = String(description || "").toLowerCase();
-  let score = 0;
-  if (phrase && titleText.includes(phrase)) score += 100;
-  else if (phrase && descriptionText.includes(phrase)) score += 45;
-  const terms = topicTerms(query);
-  for (const term of terms) {
-    if (titleText.includes(term)) score += 18;
-    else if (descriptionText.includes(term)) score += 6;
-  }
-  if (topicMatches(query, title, description)) score += 10;
-  return score;
 }
 
 function parseAudienceCount(value) {
@@ -355,21 +297,22 @@ function audienceLabel(platform, targetType) {
 // Relevant destinations are grouped ahead of weakly described candidates;
 // within each group, public audience counts win, then topical relevance and
 // the upstream index order. Missing counts stay null and are never guessed.
-function rankDestinationResults(results, query, platform, targetType) {
+function rankDestinationResults(results, query, platform, targetType, minimumSimilarity) {
   const label = audienceLabel(platform || "", targetType || "");
   return results
     .map(function (item, index) {
-      const score = topicRelevanceScore(query, item.title, item.snippet);
+      const score = topicRelevanceScore(query, item.title, item.snippet, minimumSimilarity);
       const audience = resultAudienceCount(item);
       return {
         item: Object.assign({}, item, {
           audience_count: audience,
           audience_label: label,
-          relevance_score: score
+          relevance_score: score,
+          topic_similarity_percent: topicSimilarityPercent(query, item.title, item.snippet)
         }),
         index: index,
         score: score,
-        relevant: topicMatches(query, item.title, item.snippet),
+        relevant: topicMatches(query, item.title, item.snippet, minimumSimilarity),
         audience: audience
       };
     })
@@ -385,7 +328,7 @@ function rankDestinationResults(results, query, platform, targetType) {
     .map(function (entry) { return entry.item; });
 }
 
-function rankDirectorySources(sources, query, platform, targetType) {
+function rankDirectorySources(sources, query, platform, targetType, minimumSimilarity) {
   const platformWords = {
     facebook: ["facebook", "group", "groups", "page", "pages"],
     instagram: ["instagram", "account", "accounts", "creator", "creators", "influencer"],
@@ -407,7 +350,7 @@ function rankDirectorySources(sources, query, platform, targetType) {
     return {
       source: source,
       index: index,
-      score: topicRelevanceScore(query, source.title, source.description) * 3 + platformScore + listingScore
+      score: topicRelevanceScore(query, source.title, source.description, minimumSimilarity) * 3 + platformScore + listingScore
     };
   }).sort(function (a, b) {
     return b.score - a.score || a.index - b.index;
@@ -1176,7 +1119,6 @@ async function fetchSearxSearchPage(query) {
   // Try two independently monitored instances if one blocks the Worker.
   const instances = ["https://search.jeremyh.xyz", "https://shrt.win", "https://searx.ononoki.org"];
   const failures = [];
-  const language = searchLanguageForQuery(query);
   for (const base of instances) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 150000);
@@ -1184,7 +1126,6 @@ async function fetchSearxSearchPage(query) {
       const url = new URL(base + "/search");
       url.searchParams.set("q", query);
       url.searchParams.set("format", "json");
-      url.searchParams.set("language", language);
       const response = await fetch(url.toString(), {
         headers: { "accept": "application/json", "accept-language": searchAcceptLanguage(query), "user-agent": "Mozilla/5.0 (compatible; smpost-search-api/1.0)" },
         signal: controller.signal,
@@ -1210,7 +1151,7 @@ async function fetchBraveSearch(query, limit, apiKey) {
   url.searchParams.set("q", query);
   url.searchParams.set("count", String(Math.min(20, Math.max(1, limit))));
   url.searchParams.set("safesearch", "moderate");
-  if (searchLanguageForQuery(query) === "ar") url.searchParams.set("search_lang", "ar");
+  // Provider detects language from the original query text.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
@@ -1291,7 +1232,6 @@ async function fetchDuckDuckGoSearchPage(query) {
 async function fetchFallbackSearchPage(provider, query) {
   if (provider === "searxng") return fetchSearxSearchPage(query);
   if (provider === "duckduckgo") return fetchDuckDuckGoSearchPage(query);
-  const language = searchLanguageForQuery(query);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
@@ -1303,7 +1243,6 @@ async function fetchFallbackSearchPage(provider, query) {
       const url = new URL("https://r.jina.ai/" + engine);
       url.searchParams.set(provider === "jina-yahoo" ? "p" : "q", query);
       url.searchParams.set("num", "50");
-      url.searchParams.set("hl", language);
       const response = await fetch(url.toString(), {
         headers: { "accept": "text/plain", "x-no-cache": "true", "user-agent": "smpost-search-api/1.0" },
         signal: controller.signal,
@@ -1321,7 +1260,6 @@ async function fetchFallbackSearchPage(provider, query) {
       rssUrl.searchParams.set("q", query);
       rssUrl.searchParams.set("format", "rss");
       rssUrl.searchParams.set("count", "50");
-      rssUrl.searchParams.set("setlang", language);
       try {
         const rssResponse = await fetch(rssUrl.toString(), {
           headers: {
@@ -1360,11 +1298,9 @@ async function fetchFallbackSearchPage(provider, query) {
     url.searchParams.set("q", query);
     if (provider === "google") {
       url.searchParams.set("num", "50");
-      url.searchParams.set("hl", language);
       url.searchParams.set("filter", "0");
     } else {
       url.searchParams.set("count", "50");
-      url.searchParams.set("setlang", language);
     }
     const response = await fetch(url.toString(), {
       headers: {
@@ -1388,15 +1324,10 @@ async function fetchFreeSerpSearchPage(query, topicQuery) {
   const naturalQuery = scopedQuery
     .replace(/^\s*site:facebook\.com\/groups\b/i, "")
     .trim();
-  const languageQuery = String(topicQuery || naturalQuery).trim();
-  const groupTerms = /[\u0600-\u06FF]/u.test(languageQuery)
-    ? "مجموعات فيسبوك"
-    : "Facebook groups";
-  const searchQuery = [naturalQuery, groupTerms].filter(Boolean).join(" ").slice(0, 480);
+  const searchQuery = [naturalQuery, "public social groups"].filter(Boolean).join(" ").slice(0, 480);
   const url = new URL("https://freeserp.ai/api.php");
   url.searchParams.set("index", "web");
   url.searchParams.set("q", searchQuery);
-  if (/[\u0600-\u06FF]/u.test(languageQuery)) url.searchParams.set("lang", "ar");
   url.searchParams.set("size", "50");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -1642,8 +1573,11 @@ async function fetchUnipileFacebookGroups(keywords, limit, apiKey, accountId) {
   return results;
 }
 
-async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env, trustScopedBingResults) {
+async function searchPublicWeb(query, limit, platform, targetType, topicQuery, diagnostics, allowFallback, env, trustScopedBingResults, minimumSimilarityPercent) {
   const relevanceQuery = topicQuery || query;
+  const topicMatch = function (title, description) {
+    return topicMatches(relevanceQuery, title, description, minimumSimilarityPercent);
+  };
   const sourcePages = [];
   const sourceSeen = new Set();
   const directResults = [];
@@ -1716,12 +1650,12 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of braveResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+        if (canonical && topicMatch(item.title, item.snippet) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: item.title, url: canonical, snippet: item.snippet });
         } else if (!canonical) {
           const safeUrl = safePublicDirectoryUrl(sourceUrl);
-          if (safeUrl && !sourceSeen.has(safeUrl) && topicMatches(relevanceQuery, item.title, item.snippet)) {
+          if (safeUrl && !sourceSeen.has(safeUrl) && topicMatch(item.title, item.snippet)) {
             sourceSeen.add(safeUrl);
             sourcePages.push({
               url: safeUrl,
@@ -1774,7 +1708,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       // Purili is an independent index but may return broad matches even
       // for site-scoped searches. Require topic evidence in its own title or
       // description; only Bing's exact scoped SERP receives the scoped trust.
-      const puriliTopicMatch = topicMatches(relevanceQuery, item.title || sourceUrl, item.description);
+      const puriliTopicMatch = topicMatch(item.title || sourceUrl, item.description);
       if (directUrl && !directSeen.has(directUrl) && puriliTopicMatch) {
         directSeen.add(directUrl);
         directResults.push({
@@ -1826,7 +1760,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         );
         if (!sourceUrl || sourceSeen.has(sourceUrl) ||
             isUnsafeDirectoryCandidate(sourceUrl, item.title, item.description) ||
-            (!topicMatches(relevanceQuery, item.title || sourceUrl, item.description) && !directoryEvidence)) continue;
+            (!topicMatch(item.title || sourceUrl, item.description) && !directoryEvidence)) continue;
         sourceSeen.add(sourceUrl);
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
         if (canonical) {
@@ -1840,7 +1774,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
             url: safeUrl,
             title: String(item.title || safeUrl).slice(0, 240),
             description: String(item.description || "").slice(0, 600),
-            topic_evidence_from_index: topicMatches(relevanceQuery, item.title || safeUrl, item.description)
+            topic_evidence_from_index: topicMatch(item.title || safeUrl, item.description)
           });
         }
         if (directResults.length >= limit || sourcePages.length >= limit) break;
@@ -1863,7 +1797,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       let acceptedFreeSerpCount = 0;
       for (const item of freeSerpResults) {
         const canonical = allowedDestinationUrl(item.url, platform, targetType);
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) &&
+        if (canonical && topicMatch(item.title, item.snippet) &&
             !directSeen.has(canonical)) {
           directSeen.add(canonical);
           acceptedFreeSerpCount++;
@@ -1916,10 +1850,10 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
         // user's topic remains in the upstream query and Bing's relevance ordering.
         const exactScopedIndexMatch = !!trustScopedBingResults &&
           platform === "facebook" && targetType === "group" && isPlatformScopedQuery(query);
-        if (canonical && (topicMatches(relevanceQuery, item.title, item.snippet) || exactScopedIndexMatch) && !directSeen.has(canonical)) {
+        if (canonical && (topicMatch(item.title, item.snippet) || exactScopedIndexMatch) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600), _exact_scoped_index_match: exactScopedIndexMatch });
-        } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
+        } else if (!canonical && topicMatch(item.title, item.snippet)) {
           const safeUrl = safePublicDirectoryUrl(sourceUrl);
           if (safeUrl && !sourceSeen.has(safeUrl)) {
             sourceSeen.add(safeUrl);
@@ -1937,12 +1871,10 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     }
   }
 
-  // If Bing ignores the site: operator, its scoped RSS can return generic
-  // Bing pages instead of Facebook destinations. Retry with natural-language
-  // Arabic topic terms so indexed groups and directories remain discoverable.
+  // If Bing ignores the site: operator, retry with neutral destination context.
+  // The user's original query is preserved regardless of writing system.
   if (allowFallback !== false && facebookGroupSearch && directResults.length === 0) {
-    const arabic = /[\u0600-\u06FF]/u.test(relevanceQuery);
-    const broadQuery = [relevanceQuery, arabic ? "مجموعات فيسبوك" : "Facebook groups", arabic ? "العراق" : ""]
+    const broadQuery = [relevanceQuery, "public social groups"]
       .filter(Boolean).join(" ").slice(0, 480);
     try {
       const broadResults = await fetchFallbackSearchPage("bing", broadQuery);
@@ -1951,11 +1883,11 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
       for (const item of broadResults) {
         const sourceUrl = String(item.url || "").trim();
         const canonical = allowedDestinationUrl(sourceUrl, platform, targetType);
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+        if (canonical && topicMatch(item.title, item.snippet) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600) });
           acceptedGroups++;
-        } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet)) {
+        } else if (!canonical && topicMatch(item.title, item.snippet)) {
           const safeUrl = safePublicDirectoryUrl(sourceUrl);
           if (safeUrl && !sourceSeen.has(safeUrl) && !isUnsafeDirectoryCandidate(safeUrl, item.title, item.snippet)) {
             sourceSeen.add(safeUrl);
@@ -2060,7 +1992,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
   // creator roundups rather than indexed as standalone pages. Read those
   // already-indexed pages and extract only canonical links on the requested platform.
   const contextLimit = Math.min(2, Math.max(1, Math.ceil(limit / 100)));
-  const rankedSourcePages = rankDirectorySources(sourcePages, relevanceQuery, platform, targetType);
+  const rankedSourcePages = rankDirectorySources(sourcePages, relevanceQuery, platform, targetType, minimumSimilarityPercent);
   const sourceBatch = rankedSourcePages.slice(0, contextLimit);
   const htmlPages = await Promise.all(sourceBatch.map(async function (source) {
     return { source, html: await fetchPublicDirectoryHtml(source.url) };
@@ -2162,10 +2094,10 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
 
       for (const item of pageResults) {
         const canonical = allowedDestinationUrl(item.url, platform, targetType);
-        if (canonical && topicMatches(relevanceQuery, item.title, item.snippet) && !directSeen.has(canonical)) {
+        if (canonical && topicMatch(item.title, item.snippet) && !directSeen.has(canonical)) {
           directSeen.add(canonical);
           directResults.push({ title: String(item.title || canonical).slice(0, 240), url: canonical, snippet: String(item.snippet || "").slice(0, 600) });
-        } else if (!canonical && topicMatches(relevanceQuery, item.title, item.snippet) && fallbackDirectoryPages.length < 8) {
+        } else if (!canonical && topicMatch(item.title, item.snippet) && fallbackDirectoryPages.length < 8) {
           const sourceUrl = safePublicDirectoryUrl(item.url);
           if (sourceUrl && !fallbackDirectorySeen.has(sourceUrl)) {
             fallbackDirectorySeen.add(sourceUrl);
@@ -2183,7 +2115,7 @@ async function searchPublicWeb(query, limit, platform, targetType, topicQuery, d
     // Fetch the strongest matching directory pages concurrently; never add
     // the directory itself as a destination, only its validated social links.
     const directoryLimit = Math.min(2, Math.max(1, Math.ceil(limit / 100)));
-    const rankedFallbackPages = rankDirectorySources(fallbackDirectoryPages, relevanceQuery, platform, targetType);
+    const rankedFallbackPages = rankDirectorySources(fallbackDirectoryPages, relevanceQuery, platform, targetType, minimumSimilarityPercent);
     const directoryHtml = await Promise.all(rankedFallbackPages.slice(0, directoryLimit).map(async function (source) {
       return { source, html: await fetchPublicDirectoryHtml(source.url) };
     }));
@@ -2980,6 +2912,11 @@ export default {
       }
     }
 
+    const minimumSimilarityPercent = Number(url.searchParams.get("similarity_percent") || "75");
+    if (!Number.isInteger(minimumSimilarityPercent) || minimumSimilarityPercent < 1 || minimumSimilarityPercent > 100) {
+      return responseJson({ error: "Topic similarity must be between 1 and 100 percent." }, 400, origin);
+    }
+
     const scope = SEARCH_SCOPES[platform + ":" + targetType];
     if (scope === undefined) {
       return responseJson({ error: "This channel type is not configured for public search yet." }, 400, origin);
@@ -3023,7 +2960,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
           if (!safeUrl || seen.has(safeUrl)) continue;
           // A valid social URL is not enough: the destination must also match the user's topic.
           if (!item._exact_scoped_index_match && !item._topic_verified_by_directory &&
-              !topicMatches(query, item.title || item.url, item.snippet)) continue;
+              !topicMatches(query, item.title || item.url, item.snippet, minimumSimilarityPercent)) continue;
           if (platform === "telegram" && !telegramResultMatchesType(item, targetType, query)) continue;
           seen.add(safeUrl);
           results.push({
@@ -3046,7 +2983,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         const cleanQuery = String(passQuery || "").trim();
         if (!cleanQuery) return 0;
         const raw = await searchPublicWeb(
-          cleanQuery, candidateLimit, platform, targetType, query, providerAttempts, allowFallback, env, !!trustScopedBingResults
+          cleanQuery, candidateLimit, platform, targetType, query, providerAttempts, allowFallback, env, !!trustScopedBingResults, minimumSimilarityPercent
         );
         const candidates = collect(raw);
         let added = 0;
@@ -3063,15 +3000,8 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Pass 1: precise platform path + exact user topic.
       await appendPass(searchQuery, true, false, true);
 
-      // Pass 2: expand only Arabic spelling and grammatical variants.
-      // English topic semantics are never hardcoded into the worker.
-      const expandedTopic = arabicTopicVariantQuery(query);
-      if (results.length < requestedLimit && expandedTopic) {
-        const expandedSearchQuery = (scope + " " + expandedTopic + (location ? " " + location : "")).trim();
-        // This is still a platform-scoped query; trust valid Facebook group
-        // URLs returned for the explicit spelling/plural alternatives.
-        await appendPass(expandedSearchQuery, true, false, true);
-      }
+      // Pass 2: broaden destination context without changing the user's topic.
+      // The same Unicode similarity algorithm applies to every script.
 
       // Pass 3: when the exact query under-fills, search in natural language.
       // Crucially this runs for 1-of-2 and 4-of-10 as well as 0 results; the
@@ -3096,53 +3026,22 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
       // Use a topic-independent fallback: keep the user's original terms and
       // add only destination-type context. The final relevance filter still
       // checks the original topic, so generic provider results are not accepted.
-      const isArabicFacebookGroupQuery =
-        platform === "facebook" && targetType === "group" && /[\u0600-\u06FF]/.test(query);
-      const localizedArabicLocation = isArabicFacebookGroupQuery
-        ? arabicSearchLocationVariant(location)
-        : "";
-      const locationContainsIraqCity =
-        /نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil|دهوك|duhok|سليمانية|sulaymaniyah/i.test(String(location || ""));
-      if (results.length < requestedLimit && localizedArabicLocation &&
-          localizedArabicLocation.toLowerCase() !== String(location).toLowerCase() &&
-          !locationContainsIraqCity) {
-        await appendPass((scope + " " + (expandedTopic || query) + " " + localizedArabicLocation).trim(), true, false, true);
-      }
-      // Arabic Facebook-group searches with no user-supplied location often
-      // return generic global SERPs. A country-qualified pass is useful for
-      // Arabic community names and avoids silently assuming a city.
-      if (results.length < requestedLimit && isArabicFacebookGroupQuery && !location) {
-        const regionalQuery = (scope + " " + (expandedTopic || query) + " العراق").trim();
-        await appendPass(regionalQuery, true, false, true);
-      }
-      if (results.length < requestedLimit && !isArabicFacebookGroupQuery) {
+      if (results.length < requestedLimit) {
         const naturalQuery = platform === "facebook" && targetType === "group"
           ? (scope + " " + query + " " + hint + (location ? " " + location : "")).trim()
           : (query + " " + hint + (location ? " " + location : "")).trim();
         await appendPass(naturalQuery, true, false);
       }
 
-      // Pass 4: relax a city-level location to its country before going global.
-      // Arabic Facebook group indexes often omit city metadata, but country terms
-      // still help avoid mixing unrelated destinations from other countries.
+      // Pass 4: retry without location if the location-qualified search under-fills.
       if (results.length < requestedLimit && location) {
-        const locationText = String(location).toLowerCase();
-        const isIraqCityLocation = /نجف|najaf|بغداد|baghdad|كربلاء|karbala|بصرة|basra|موصل|mosul|اربيل|erbil|دهوك|duhok|سليمانية|sulaymaniyah/i.test(locationText);
-        if (isArabicFacebookGroupQuery && isIraqCityLocation) {
-          await appendPass((scope + " " + (expandedTopic || query) + " العراق").trim(), true, true, true);
-        }
-        // Keep a final global fallback only if the country-level pass still under-fills.
-        if (results.length < requestedLimit) {
-          const broaderQuery = isArabicFacebookGroupQuery
-            ? (scope + " " + (expandedTopic || query)).trim()
-            : (query + " " + hint).trim();
-          await appendPass(broaderQuery, true, true, isArabicFacebookGroupQuery);
-        }
+        const broaderQuery = (scope + " " + query + " " + hint).trim();
+        await appendPass(broaderQuery, true, true);
       }
 
       // Select the first requestedLimit candidates only after relevance ranking.
       // Ties preserve the result order supplied by the upstream public index.
-      const rankedResults = rankDestinationResults(results, query, platform, targetType).slice(0, requestedLimit);
+      const rankedResults = rankDestinationResults(results, query, platform, targetType, minimumSimilarityPercent).slice(0, requestedLimit);
       const audienceCountsUsed = rankedResults.some(function (item) { return item.audience_count !== null && item.audience_count !== undefined; });
       results.length = 0;
       results.push(...rankedResults);
@@ -3171,6 +3070,7 @@ function telegramResultMatchesType(item, targetType, topicQuery) {
         },
         query: query,
         location: location,
+        similarity_threshold_percent: minimumSimilarityPercent,
         location_relaxed: locationRelaxed,
         platform: platform,
         type: targetType,

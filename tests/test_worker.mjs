@@ -1692,7 +1692,7 @@ test("rejects Telegram trading-signal rooms from a general education groups sear
 
 
 
-test("Arabic destination search matches Arabic forms and rejects unrelated teacher groups", async () => {
+test("Unicode fuzzy matching accepts a user-selected lower threshold and rejects unrelated groups", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
@@ -1706,7 +1706,7 @@ test("Arabic destination search matches Arabic forms and rejects unrelated teach
   };
   try {
     const params = new URLSearchParams({
-      q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10"
+      q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10", similarity_percent: "35"
     });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
@@ -1736,7 +1736,7 @@ test("scoped Bing accepts Facebook group URLs when Facebook hides the Arabic gro
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("exact scoped Bing results recover Arabic destinations with generic snippets but broad teacher results stay filtered", async () => {
+test("scoped Bing results recover fuzzy Unicode destinations but reject unrelated groups", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
@@ -1756,7 +1756,7 @@ test("exact scoped Bing results recover Arabic destinations with generic snippet
     return new Response("blocked", { status: 503 });
   };
   try {
-    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10" });
+    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10", similarity_percent: "35" });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
@@ -1779,7 +1779,7 @@ test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts
     throw new Error("Unexpected fallback request " + url);
   };
   try {
-    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10" });
+    const params = new URLSearchParams({ q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10", similarity_percent: "35" });
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
@@ -1789,7 +1789,7 @@ test("Facebook group search avoids subrequest-heavy fallback fan-out and accepts
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Arabic Facebook group search retries without city constraint when location-qualified results are empty", async () => {
+test("Location-qualified search retries without the city when results are empty", async () => {
   const bingQueries = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
@@ -1812,71 +1812,7 @@ test("Arabic Facebook group search retries without city constraint when location
     assert.equal(body.returned, 1, JSON.stringify(body.results));
     assert.match(body.results[0].url, /iraq-widows/);
     assert.equal(body.location_relaxed, true);
-    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups") && /العراق/.test(q) && !/Najaf/i.test(q)), bingQueries.join("\\n"));
-  } finally { globalThis.fetch = originalFetch; }
-});
-
-test("Arabic widow destination search expands spelling and plural variants in scoped Bing", async () => {
-  const bingQueries = [];
-  globalThis.fetch = async (url) => {
-    const parsed = new URL(url);
-    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
-    if (parsed.hostname === "www.bing.com") {
-      const q = parsed.searchParams.get("q") || "";
-      bingQueries.push(q);
-      if (q.startsWith("site:facebook.com/groups") && /\bOR\b/.test(q)) {
-        return new Response('<rss version="2.0"><channel><item><title>مجموعة أرامل العراق</title><link>https://www.facebook.com/groups/iraq-widows/</link><description>مجموعة للأرامل في العراق</description></item></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
-      }
-      return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
-    }
-    throw new Error("Unexpected URL " + url);
-  };
-  try {
-    const params = new URLSearchParams({
-      q: "ارملة", location: "العراق", platform: "facebook", type: "group", limit: "10"
-    });
-    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
-    const body = await response.json();
-    assert.equal(response.status, 200, JSON.stringify(body));
-    assert.equal(body.returned, 1, JSON.stringify(body));
-    assert.match(body.results[0].url, /iraq-widows/);
-    assert.ok(bingQueries.some((q) => q.includes('"أرملة"') && q.includes('"ارامل"') && q.includes('"ارمله"')));
-  } finally { globalThis.fetch = originalFetch; }
-});
-
-test("Arabic divorced-women Facebook group search expands spelling and plural variants in scoped Bing", async () => {
-  const bingQueries = [];
-  globalThis.fetch = async (url) => {
-    const parsed = new URL(url);
-    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
-    if (parsed.hostname === "www.bing.com") {
-      const q = parsed.searchParams.get("q") || "";
-      bingQueries.push(q);
-      if (q.startsWith("site:facebook.com/groups") && /\bOR\b/.test(q) &&
-          q.includes('"مطلقه"') && q.includes('"مطلقات"')) {
-        return new Response('<rss version="2.0"><channel><item><title>مجموعة مطلقات العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>', {
-          status: 200, headers: { "content-type": "application/rss+xml" }
-        });
-      }
-      return new Response('<rss version="2.0"><channel></channel></rss>', {
-        status: 200, headers: { "content-type": "application/rss+xml" }
-      });
-    }
-    throw new Error("Unexpected URL " + url);
-  };
-  try {
-    const params = new URLSearchParams({
-      q: "مطلقة", location: "العراق", platform: "facebook", type: "group", limit: "10"
-    });
-    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
-    const body = await response.json();
-    assert.equal(response.status, 200, JSON.stringify(body));
-    assert.equal(body.returned, 1, JSON.stringify(body.results));
-    assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-divorced-women/");
-    assert.ok(bingQueries.some((q) =>
-      q.includes('"مطلقة"') && q.includes('"مطلقه"') &&
-      q.includes('"مطلقات"') && q.includes('"المطلقات"')
-    ), bingQueries.join("\\n"));
+    assert.ok(bingQueries.some((q) => q.startsWith("site:facebook.com/groups") && !/Najaf/i.test(q)), bingQueries.join("\\n"));
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -1939,7 +1875,7 @@ test("Arabic divorced-women discovery rejects adult spam pages returned by Puril
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Arabic Facebook group search uses Arabic-language indexes and localizes an English Iraq location", async () => {
+test("Arabic query keeps its text while search providers autodetect language", async () => {
   const requests = [];
   globalThis.fetch = async (url, options = {}) => {
     const parsed = new URL(url);
@@ -1961,7 +1897,7 @@ test("Arabic Facebook group search uses Arabic-language indexes and localizes an
     if (parsed.hostname === "www.bing.com") {
       const q = parsed.searchParams.get("q") || "";
       if (parsed.searchParams.get("format") === "rss") {
-        if (/\bOR\b/.test(q) && /العراق/.test(q)) {
+        if (q.includes("مطلقة")) {
           return new Response('<rss version="2.0"><channel><item><title>مجموعة مطلقات العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>', {
             status: 200, headers: { "content-type": "application/rss+xml" }
           });
@@ -1996,16 +1932,15 @@ test("Arabic Facebook group search uses Arabic-language indexes and localizes an
     assert.equal(body.returned, 1, JSON.stringify(body.results));
     assert.equal(body.results[0].url, "https://www.facebook.com/groups/iraq-divorced-women/");
     assert.ok(requests.some((item) => item.host === "www.bing.com" &&
-      item.language === "ar" && item.acceptLanguage.includes("ar") &&
-      item.query.includes("مطلقات") && item.query.includes("العراق")), JSON.stringify(requests));
-    assert.ok(requests.some((item) => item.host === "www.google.com" && item.language === "ar" &&
-      item.acceptLanguage.includes("ar")), JSON.stringify(requests));
+      item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
+    assert.ok(requests.some((item) => item.host === "www.google.com" && item.language === "" &&
+      item.acceptLanguage === "*"), JSON.stringify(requests));
     assert.ok(requests.some((item) => item.host === "search.jeremyh.xyz" &&
-      item.language === "ar" && item.acceptLanguage.includes("ar")), JSON.stringify(requests));
+      item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("Arabic Facebook group natural-language fallback keeps Arabic and Iraq terms", async () => {
+test("Facebook group fallback uses language-neutral destination context", async () => {
   const broadQueries = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
@@ -2019,7 +1954,7 @@ test("Arabic Facebook group natural-language fallback keeps Arabic and Iraq term
       const q = parsed.searchParams.get("q") || "";
       if (parsed.searchParams.get("format") === "rss" && !q.includes("site:")) {
         broadQueries.push(q);
-        if (q.includes("مجموعات فيسبوك") && q.includes("العراق")) {
+        if (q.includes("public social groups") && q.includes("مطلقة")) {
           return new Response(
             '<rss version="2.0"><channel><item><title>مجموعة مطلقة العراق</title><link>https://www.facebook.com/groups/iraq-divorced-women/</link><description>مجموعة نسائية للمطلقات في العراق</description></item></channel></rss>',
             { status: 200, headers: { "content-type": "application/rss+xml" } }
@@ -2048,8 +1983,8 @@ test("Arabic Facebook group natural-language fallback keeps Arabic and Iraq term
     const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
-    assert.ok(broadQueries.length > 0, "Arabic natural-language fallback should be requested");
-    assert.ok(broadQueries.some(q => q.includes("مطلقة") && q.includes("مجموعات فيسبوك") && q.includes("العراق")),
+    assert.ok(broadQueries.length > 0, "natural-language fallback should be requested");
+    assert.ok(broadQueries.some(q => q.includes("مطلقة") && q.includes("public social groups")),
       JSON.stringify(broadQueries));
     assert.ok(body.results.some(item => item.url === "https://www.facebook.com/groups/iraq-divorced-women/"),
       JSON.stringify(body.results));
@@ -2524,18 +2459,18 @@ test("FreeSerp site-profile fallback is rejected as a Facebook group source", as
   }
 });
 
-test("Arabic Facebook group discovery queries FreeSerp in Arabic and accepts only relevant group URLs", async () => {
+test("Arabic Facebook group discovery preserves the query and accepts relevant group URLs", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
     if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
     if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
       const query = parsed.searchParams.get("q") || "";
       assert.equal(parsed.searchParams.get("index"), "web");
-      assert.equal(parsed.searchParams.get("lang"), "ar");
+      assert.equal(parsed.searchParams.get("lang"), null);
       assert.doesNotMatch(query, /site:/i);
       assert.match(query, /مطلقة/);
       assert.match(query, /العراق/);
-      assert.match(query, /مجموعات فيسبوك/);
+      assert.match(query, /public social groups/);
       return new Response(JSON.stringify({
         ok: true, index: "web", results: [
           {
@@ -2580,4 +2515,56 @@ test("Arabic Facebook group discovery queries FreeSerp in Arabic and accepts onl
     assert.equal(source.accepted_results, 1);
     assert.equal(source.verified_results_known, true);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test("language-neutral fuzzy matching accepts Arabic, English and Chinese spelling differences", async () => {
+  const cases = [
+    { query: "مطلفة", title: "مجموعة مطلقة", snippet: "مجتمع نسائي عام", expected: 80 },
+    { query: "educatoin", title: "Education community", snippet: "A public learning group", expected: 89 },
+    { query: "中文社群", title: "中文社区", snippet: "公开讨论交流", expected: 75 }
+  ];
+  for (let index = 0; index < cases.length; index++) {
+    const sample = cases[index];
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") return json([]);
+      if (parsed.hostname === "freeserp.ai" && parsed.pathname === "/api.php") {
+        return new Response(JSON.stringify({
+          ok: true, index: "web", results: [{
+            title: sample.title,
+            url: "https://www.facebook.com/groups/universal-match-" + index + "/",
+            snippet: sample.snippet
+          }]
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+      if (parsed.hostname === "www.reddit.com" || parsed.hostname === "old.reddit.com") return new Response("not found", { status: 404 });
+      return new Response("provider unavailable", { status: 503 });
+    };
+    try {
+      const params = new URLSearchParams({
+        q: sample.query, platform: "facebook", type: "group", limit: "5",
+        similarity_percent: "70"
+      });
+      const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.returned, 1, JSON.stringify({ sample, body }));
+      assert.equal(body.results[0].topic_similarity_percent, sample.expected, JSON.stringify(body.results[0]));
+      assert.equal(body.similarity_threshold_percent, 70);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});
+
+test("destination similarity threshold validates user input", async () => {
+  const response = await worker.fetch(new Request(
+    "https://worker.example/api/discover?q=example&platform=facebook&type=group&similarity_percent=101",
+    origin
+  ));
+  const body = await response.json();
+  assert.equal(response.status, 400);
+  assert.match(body.error, /between 1 and 100/i);
 });

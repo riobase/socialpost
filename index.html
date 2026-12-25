@@ -95,7 +95,7 @@
 .onepage .compactAutomation{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px}
 .onepage .compactAutomation strong{font-size:12px}
 .onepage .compactAutomation .automationActions{margin:0}
-@media(max-width:620px){.onepage .platformSearchRow{flex-wrap:wrap}.onepage .platformSearchRow .field{flex:1 1 40%}.onepage .platformSearchRow .removePlatform{flex:0 0 auto}.onepage .compactAutomation{align-items:flex-start;flex-direction:column}}
+@media(max-width:620px){.onepage .platformSearchRow,.onepage .searchModeRow,.onepage .searchrow,.onepage .searchStepCard>.row{display:flex;flex-direction:column;align-items:stretch}.onepage .platformSearchRow .field,.onepage .searchModeRow .field,.onepage .searchrow .field,.onepage .searchStepCard>.row>.field{flex:1 1 auto;width:100%;min-width:0}.onepage .platformSearchRow .removePlatform{align-self:flex-end}.onepage .searchStepCard .searchbtn button{width:100%}.onepage .compactAutomation{align-items:flex-start;flex-direction:column}}
 
 .onepage .destrow.platform-facebook,.onepage .result.platform-facebook{background:#edf4ff;border-color:#cbdcff}
 .onepage .destrow.platform-instagram,.onepage .result.platform-instagram{background:#fff0f6;border-color:#f5cfe0}
@@ -145,12 +145,13 @@
 
 <section class="card workflowCard searchStepCard">
 <div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum word match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Arabic work-related synonyms are included where recognized.</small></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum word match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Minimum share of the query words that must appear in a post.</small></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
 <div class="field grow"><label for="searchLocation">Location (optional)</label><input id="searchLocation" placeholder="e.g. Beirut, Lebanon" autocomplete="address-level2"></div>
 <div class="field countfield" id="searchCountWrap"><label id="searchCountLabel" for="searchCount">Results per platform</label><input id="searchCount" type="number" min="1" max="300" step="1" value="10" inputmode="numeric" placeholder="Enter any count"></div>
 <div class="field searchbtn"><label> </label><button class="btn primary" onclick="discover()">Search</button></div></div>
+<div class="row similarityRow"><div class="field"><label for="topicSimilarity">Minimum topic similarity (%)</label><input id="topicSimilarity" type="number" min="1" max="100" step="1" value="75" inputmode="numeric" onchange="saveTopicSimilarity()"><small>Same matching rules for Arabic, English, Chinese, and other scripts. Lower values accept more spelling differences.</small></div></div>
 <div class="searchConnection"><span class="connectionDot" id="connectionDot"></span><span id="connectionStatus">Search service: checking connection…</span><button type="button" class="btn ghost smallbtn" onclick="checkSearchService()">Check connection</button></div>
 <div class="row"><div class="field grow"><label for="searchBackendUrl">Search backend URL</label><input id="searchBackendUrl" type="url" placeholder="https://your-worker.your-subdomain.workers.dev" autocomplete="url"></div><div class="field searchbtn"><label> </label><button type="button" class="btn secondary" onclick="connectSearchBackend()">Connect backend</button></div></div>
 <div id="searchMsg" class="small muted" aria-live="polite"></div>
@@ -204,7 +205,7 @@
 <section class="card queueCard"><div class="sectiontitle"><h2>Scheduled posts</h2><span class="pill"><span id="queueCount">0</span></span></div><div id="scheduleList" class="list"></div></section>
 </section>
 </main><script>
-var KEY='smp_workspace_v1',DB='smp_media_v1',SEARCH_KEY='smp_search_api_v1',DEFAULT_SEARCH_API='https://smpost-search-api.mycamp.workers.dev',SCHEDULE_OWNER_KEY='smp_schedule_owner_v1',SEARCH_API=localStorage.getItem(SEARCH_KEY)||DEFAULT_SEARCH_API,SCHEDULE_READY=false,PUBLISHING_ADAPTERS={},state={posts:[],destinations:[],labels:{}},mediaFiles=[],selectedDestinationIds=new Set(),searchResults=[];
+var KEY='smp_workspace_v1',DB='smp_media_v1',SEARCH_KEY='smp_search_api_v1',SIMILARITY_KEY='smp_topic_similarity_v1',DEFAULT_SEARCH_API='https://smpost-search-api.mycamp.workers.dev',SCHEDULE_OWNER_KEY='smp_schedule_owner_v1',SEARCH_API=localStorage.getItem(SEARCH_KEY)||DEFAULT_SEARCH_API,SCHEDULE_READY=false,PUBLISHING_ADAPTERS={},state={posts:[],destinations:[],labels:{}},mediaFiles=[],selectedDestinationIds=new Set(),searchResults=[];
 function $(id){return document.getElementById(id)}function uid(){return self.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)}function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}function names(p){return {facebook:'Facebook',instagram:'Instagram',tiktok:'TikTok',telegram:'Telegram',x:'X',linkedin:'LinkedIn',youtube:'YouTube',pinterest:'Pinterest',other:'Other'}[p]||p}
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function scheduleOwnerToken(){var token=localStorage.getItem(SCHEDULE_OWNER_KEY);if(token)return token;var bytes=new Uint8Array(32);crypto.getRandomValues(bytes);token=Array.from(bytes,function(b){return b.toString(16).padStart(2,'0')}).join('');localStorage.setItem(SCHEDULE_OWNER_KEY,token);return token}
@@ -422,35 +423,14 @@ async function fetchDiscoveryJson(params,timeoutMs){
  if(first)return first;
  throw firstError||new Error('Search request failed.');
 }
-function browserSearchTopic(query){
- var value=String(query||'').trim();
- if(!value||/\s/.test(value))return value;
- var normalize=function(word){return String(word).replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\u064B-\u065F\u0670\u0640]/g,'')};
- var groups=[
-  ['مطلقة','مطلقه','المطلقة','المطلقه','مطلقات','المطلقات'],
-  ['ارملة','أرملة','ارمله','أرمله','ارامل','أرامل']
- ];
- var key=normalize(value);
- for(var i=0;i<groups.length;i++){
-  if(groups[i].some(function(word){return normalize(word)===key})){
-   return '('+groups[i].map(function(word){return JSON.stringify(word)}).join(' OR ')+')';
-  }
- }
- return value;
+function topicSimilaritySetting(){
+ var input=$('topicSimilarity'),value=Number(input&&input.value||localStorage.getItem(SIMILARITY_KEY)||75);
+ return Number.isInteger(value)?Math.max(1,Math.min(100,value)):75;
 }
-function browserSearchLocation(query,location){
- var value=String(location||'').trim();
- if(!value||!/[\u0600-\u06FF]/.test(String(query||'')))return value;
- return value
-  .replace(/\b(?:republic\s+of\s+iraq|iraq)\b/gi,'العراق')
-  .replace(/\b(?:al[\s-]+)?najaf\b/gi,'النجف')
-  .replace(/\bbaghdad\b/gi,'بغداد')
-  .replace(/\bkarbala\b/gi,'كربلاء')
-  .replace(/\bbasra\b/gi,'البصرة')
-  .replace(/\bmosul\b/gi,'الموصل')
-  .replace(/\berbil\b/gi,'أربيل')
-  .replace(/\bduhok\b/gi,'دهوك')
-  .replace(/\bsulaymaniyah\b/gi,'السليمانية');
+function saveTopicSimilarity(){
+ var value=topicSimilaritySetting();
+ localStorage.setItem(SIMILARITY_KEY,String(value));
+ if($('topicSimilarity'))$('topicSimilarity').value=String(value);
 }
 function browserSearchFallback(query,location,rows,reason){
  var scopes={
@@ -473,31 +453,20 @@ function browserSearchFallback(query,location,rows,reason){
  var selected=(rows&&rows.length?rows:platformSearches);
  var markup=selected.map(function(row){
   var scope=scopes[row.platform+':'+row.type]||'';
-  var searchLocation=browserSearchLocation(query,location);
-  var searchTopic=browserSearchTopic(query);
+  var searchLocation=String(location||'').trim();
+  var searchTopic=String(query||'').trim();
   var q=[scope,searchTopic,searchLocation].filter(Boolean).join(' ').trim();
   var encoded=encodeURIComponent(q);
-  var arabic=/[\u0600-\u06FF]/.test(String(query||''));
   var links=[
-   '<a href="https://www.google.com/search?q='+encoded+(arabic?'&hl=ar':'')+'" target="_blank" rel="noopener">Google</a>',
-   '<a href="https://www.bing.com/search?q='+encoded+(arabic?'&setlang=ar':'')+'" target="_blank" rel="noopener">Bing</a>',
+   '<a href="https://www.google.com/search?q='+encoded+'" target="_blank" rel="noopener">Google</a>',
+   '<a href="https://www.bing.com/search?q='+encoded+'" target="_blank" rel="noopener">Bing</a>',
    '<a href="https://duckduckgo.com/?q='+encoded+'" target="_blank" rel="noopener">DuckDuckGo</a>'
   ];
   if(row.platform==='facebook'&&row.type==='group'){
    var fbq=encodeURIComponent([query,searchLocation].filter(Boolean).join(' '));
    links.push('<a href="https://www.facebook.com/search/groups/?q='+fbq+'" target="_blank" rel="noopener">Facebook Groups</a>');
   }
-  if(arabic){
-   // Always offer an unrestricted Arabic query. A saved or previously entered
-   // location must never hide groups indexed without geographic metadata.
-   var broadEncoded=encodeURIComponent([scope,searchTopic].filter(Boolean).join(' ').trim());
-   links.push('<a href="https://www.google.com/search?q='+broadEncoded+'&hl=ar" target="_blank" rel="noopener">Google (Arabic, no location)</a>');
-   links.push('<a href="https://www.bing.com/search?q='+broadEncoded+'&setlang=ar" target="_blank" rel="noopener">Bing (Arabic, no location)</a>');
-   if(row.platform==='facebook'&&row.type==='group'){
-    links.push('<a href="https://www.facebook.com/search/groups/?q='+encodeURIComponent(query)+'" target="_blank" rel="noopener">Facebook Groups (no location)</a>');
-   }
-  }
-  return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
+remove Arabic-only fallback links  return '<div><strong>'+esc(names(row.platform)+' '+platformTypeLabel(row.platform,row.type))+':</strong> '+links.join(' · ')+'</div>';
  }).join('');
  $('searchMsg').innerHTML='<div class="searchFallback"><div>'+esc(reason||'Automated search did not return usable destinations.')+'</div><p>Continue without the search API: open a search engine directly in your browser. These links do not use the smpost Worker or an API key.</p>'+markup+'</div>';
 }
@@ -523,7 +492,7 @@ async function discover(){
    $('searchMsg').textContent='Step 1/2: finding Facebook '+platformTypeLabel('facebook',platformSearches[0].type).toLowerCase()+' matching “'+targetTopic+'”…';
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
-     var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit)});
+     var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit),similarity_percent:String(topicSimilaritySetting())});
      var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Destination search failed')+(data.detail?' — '+data.detail:''));
      return {row:row,results:(data.results||[]).map(function(result){return Object.assign({},result,{platform:row.platform,type:row.type})}),searchSources:data.search_sources||null,error:''};
@@ -568,7 +537,7 @@ async function discover(){
   $('searchMsg').textContent='Searching '+platformSearches.length+' selected platform(s)…';
   var batches=await Promise.all(platformSearches.map(async function(row){
    try{
-    var params=new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit});
+    var params=new URLSearchParams({q:keyword,location:location,platform:row.platform,type:row.type,limit:limit,similarity_percent:String(topicSimilaritySetting())});
     var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
     if(!response.ok){var failure=Error((data.error||'HTTP '+response.status)+(data.detail?' — '+data.detail:''));failure.searchSources=data.search_sources||null;throw failure}
     return {row:row,results:(data.results||[]).map(function(r){return Object.assign({},r,{platform:row.platform,type:row.type})}),locationRelaxed:!!data.location_relaxed,searchSources:data.search_sources||null,error:''};
@@ -605,8 +574,9 @@ function renderSearchResults(){
   var match=resultDestination(r),checked=match.destination&&selectedDestinationIds.has(match.destination.id),hasAudience=r.audience_count!==null&&r.audience_count!==undefined&&Number.isFinite(Number(r.audience_count))&&Number(r.audience_count)>=0,audience=hasAudience?'<div class="resultAudience">'+esc(Number(r.audience_count).toLocaleString()+' '+(r.audience_label||'followers'))+'</div>':'';
   var action=r.platform==='facebook'&&r.type==='group'?'<button type="button" class="btn secondary smallbtn" onclick="searchPostsInDestination('+i+')">Find matching posts</button>':'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open result</a>';
   var posterSearchText=String([r.title||'',r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
+  var topicSimilarity=Number(r.topic_similarity_percent),similarityLabel=Number.isFinite(topicSimilarity)?'<div class="resultAudience">Topic similarity: '+Math.round(topicSimilarity)+'%</div>':'';
   var posterSearchLink=r.platform==='facebook'&&r.type==='group'&&posterSearchText?'<div><a href="https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText)+'" target="_blank" rel="noopener" title="Search Facebook for the exact text shown in this result">Find poster on Facebook</a></div>':'';
-  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+esc(r.title)+'</span>'+audience+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+posterSearchLink+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
+  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+esc(r.title)+'</span>'+audience+similarityLabel+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+posterSearchLink+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
  }).join('');
 }
 async function searchPostsInDestination(index){
@@ -647,6 +617,6 @@ async function backup(){try{var b={format:'socialmediaposts-backup-v1',exportedA
 $('import').addEventListener('change',async function(e){var f=e.target.files[0];if(!f)return;try{var b=JSON.parse(await f.text());if(b.format!=='socialmediaposts-backup-v1'||!b.state)throw Error('Invalid backup format.');if(!confirm('Replace this browser workspace with the selected backup?'))return;var map={};for(var m of b.media||[]){var blob=dataBlob(m.data),d=await db();await new Promise(function(resolve,reject){var tx=d.transaction('files','readwrite');tx.objectStore('files').put({id:m.id,name:m.name,type:m.type,blob:blob,size:blob.size});tx.oncomplete=resolve;tx.onerror=function(){reject(tx.error)}});map[m.id]={id:m.id,name:m.name,type:m.type,size:blob.size}}state=b.state;state.posts=(state.posts||[]).map(function(p){p.media=(p.media||[]).map(function(m){return map[m.id]||m});return p});persist();render();alert('Backup imported.')}catch(err){alert('Import failed: '+err.message)}finally{e.target.value=''}})
 async function erase(){if(!confirm('Delete all content, destinations and media from this browser? Export a backup first.'))return;localStorage.removeItem(KEY);var d=await db();await new Promise(function(resolve,reject){var tx=d.transaction('files','readwrite');tx.objectStore('files').clear();tx.oncomplete=resolve;tx.onerror=function(){reject(tx.error)}});state={posts:[],destinations:[],labels:{facebook:'',instagram:'',tiktok:''}};render();alert('Local workspace erased.')}
 
-load();$('startDate').value=today();$('dailyStartDate').value=today();$('dateToAdd').min=today();$('searchLocation').value=localStorage.getItem('smp_search_location_v1')||'';renderPlatformSearchRows();searchModeChanged();scheduleModeChanged();renderScheduleTimes();renderScheduleDates();render();checkSearchService();
+load();$('startDate').value=today();$('dailyStartDate').value=today();$('dateToAdd').min=today();$('searchLocation').value=localStorage.getItem('smp_search_location_v1')||'';$('topicSimilarity').value=localStorage.getItem(SIMILARITY_KEY)||'75';saveTopicSimilarity();renderPlatformSearchRows();searchModeChanged();scheduleModeChanged();renderScheduleTimes();renderScheduleDates();render();checkSearchService();
 if('serviceWorker'in navigator&&location.protocol.indexOf('http')===0){window.addEventListener('load',function(){if(!sessionStorage.getItem('smp_sw_reset_v1')){sessionStorage.setItem('smp_sw_reset_v1','1');Promise.all([navigator.serviceWorker.getRegistrations().then(function(regs){return Promise.all(regs.map(function(reg){return reg.unregister()}))}),('caches'in window?caches.keys().then(function(keys){return Promise.all(keys.map(function(key){return caches.delete(key)}))}):Promise.resolve())]).finally(function(){location.reload()})}})}
 </script></body></html>
