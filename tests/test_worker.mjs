@@ -1935,7 +1935,6 @@ test("Arabic query keeps its text while search providers autodetect language", a
       item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
     assert.ok(requests.some((item) => item.host === "www.google.com" && item.language === "" &&
       item.acceptLanguage === "*"), JSON.stringify(requests));
-      item.language === "" && item.acceptLanguage === "*"), JSON.stringify(requests));
   } finally { globalThis.fetch = originalFetch; }
 });
 
