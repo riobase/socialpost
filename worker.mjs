@@ -2847,8 +2847,8 @@ function facebookPostMetadata(html, query) {
         (!query || postQueryMatches(query, title, candidate, 20));
     })
     .sort(function (a, b) { return b.length - a.length; })[0] || "";
-  // Only a structured post actor is reliable enough to identify the actual Facebook poster.
-  if (!structuredAuthor) { author = ""; authorUrl = ""; }
+  // Prefer the structured post actor, but retain public author metadata/profile links
+  // when the page exposes them without the embedded actor JSON.
   if (isFacebookLoginWallText(author)) author = "";
   return {
     author_name: author,

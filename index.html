@@ -603,8 +603,8 @@ function renderSearchResults(){
   if(r.kind==='post'){
    var postText=r.post_text_complete&&r.post_text?r.post_text:'';
    var excerpt=r.post_excerpt||(!r.post_text_complete?r.snippet:'')||'';
-   var authorLinkUrl=r.author_name&&r.author_url?socialAuthorProfileUrl(r.author_url,r.platform,r.url):'';
-   var author=r.author_name||'Author not publicly identified';
+   var authorLinkUrl=socialAuthorProfileUrl(r.author_url,r.platform,r.url);
+   var author=r.author_name||socialAuthorFallbackName(authorLinkUrl,r.platform)||'Author not publicly identified';
    var authorLabel=authorLinkUrl?'<a href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
    var posterSearchText=String([r.author_name||'',postText||excerpt||r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
    var posterSearchUrl=posterSearchText?'https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText):'';

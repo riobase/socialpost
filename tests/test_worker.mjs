@@ -123,9 +123,9 @@ test("Facebook post search returns public post text and author when exposed", as
     const b = await r.json();
     assert.equal(r.status, 200, JSON.stringify(b));
     assert.equal(b.returned, 1);
-    // Generic Facebook author metadata may identify the group/page, not the poster.
-    assert.equal(b.results[0].author_name, "");
-    assert.equal(b.results[0].author_url, "");
+    // Keep the public author name and profile URL when the page exposes them.
+    assert.equal(b.results[0].author_name, "Example Writer");
+    assert.equal(b.results[0].author_url, "https://www.facebook.com/example.writer?comment_id=post-comment-123");
     assert.equal(b.results[0].post_text_complete, true);
     assert.match(b.results[0].post_text, /complete public post body/i);
     assert.match(b.results[0].post_excerpt, /Laptop for sale/);
