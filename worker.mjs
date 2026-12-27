@@ -2726,6 +2726,44 @@ function facebookStructuredPostMessages(source) {
   return candidates;
 }
 
+function facebookStructuredPostAuthor(source) {
+  const candidates = [];
+  const seen = new Set();
+  const visit = function (value, depth, relation) {
+    if (!value || typeof value !== "object" || depth > 14) return;
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 100)) visit(item, depth + 1, relation);
+      return;
+    }
+    const type = String(value.__typename || value.type || "").toLowerCase();
+    const name = String(value.name || value.display_name || value.short_name || "").trim();
+    const id = String(value.id || value.user_id || "").trim();
+    const rawUrl = String(value.url || value.profile_url || value.href || "").trim();
+    if (name && (relation || /^(user|page|profile|actor)$/.test(type))) {
+      let url = facebookProfileUrl(rawUrl);
+      if (!url && /^\\d{5,}$/.test(id)) {
+        url = facebookProfileUrl("https://www.facebook.com/profile.php?id=" + encodeURIComponent(id));
+      }
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        candidates.push({ name: name.slice(0, 240), url: url, priority: /^(actor|actors|author|owner)$/.test(relation) ? 2 : 1 });
+      }
+    }
+    for (const [key, child] of Object.entries(value)) {
+      const nextRelation = /^(actor|actors|author|owner|profile)$/i.test(key) ? key.toLowerCase() : relation;
+      visit(child, depth + 1, nextRelation);
+    }
+  };
+  const scripts = Array.from(String(source || "").matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)).slice(0, 80);
+  for (const match of scripts) {
+    const raw = match[1].trim();
+    if (!raw || raw.length > 250000) continue;
+    try { visit(JSON.parse(raw), 0, ""); } catch (_) {}
+  }
+  candidates.sort(function (a, b) { return b.priority - a.priority; });
+  return candidates[0] || null;
+}
+
 function facebookPostMetadata(html, query) {
   const source = String(html || "");
   const meta = function (keys) {
@@ -2774,6 +2812,15 @@ function facebookPostMetadata(html, query) {
     } catch (_) {}
   }
   fullTextCandidates.push(...facebookStructuredPostMessages(source));
+
+  // Facebook often omits article:author but embeds the post's actor in its
+  // server-rendered JSON. Prefer that actor over group/page metadata so the
+  // displayed writer is the person who actually published the post.
+  const structuredAuthor = facebookStructuredPostAuthor(source);
+  if (structuredAuthor) {
+    author = structuredAuthor.name;
+    authorUrl = structuredAuthor.url;
+  }
 
   if (author) {
     const wanted = author.toLowerCase().replace(/\s+/g, " ").trim();

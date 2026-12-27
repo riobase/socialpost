@@ -135,6 +135,41 @@ test("Facebook post search returns public post text and author when exposed", as
 
 
 
+test("Facebook post search extracts the actual poster from embedded actor JSON", async () => {
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      return json([{
+        title: "Laptop discussion",
+        url: "https://www.facebook.com/groups/laptop-market/posts/99887766/",
+        description: "Laptop for sale and discussion."
+      }]);
+    }
+    if (parsed.hostname === "www.facebook.com") return new Response(
+      '<html><head><meta property="og:title" content="Laptop discussion"><meta property="og:description" content="Laptop for sale and discussion."></head><body>' +
+      '<script type="application/json">{"data":{"story":{"actors":[{"__typename":"User","id":"1000123456789","name":"Hussein Omari","url":"https://www.facebook.com/hussein.omari"}]}}}</script>' +
+      '<div data-ad-preview="message">Laptop for sale and discussion. Full details and condition are available in this public post body.</div></body></html>',
+      { status: 200, headers: { "content-type": "text/html" } }
+    );
+    if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+    if (["r.jina.ai", "www.google.com", "search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+    throw new Error("Unexpected URL " + url);
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "laptop", mode: "posts", platform: "facebook", type: "group",
+      limit: "10", target_url: "https://www.facebook.com/groups/laptop-market/",
+      target_name: "Laptop Market"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1);
+    assert.equal(body.results[0].author_name, "Hussein Omari");
+    assert.equal(body.results[0].author_url, "https://www.facebook.com/hussein.omari");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Facebook login-wall metadata is never shown as the post body", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
