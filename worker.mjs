@@ -2650,7 +2650,12 @@ function facebookProfileUrl(value) {
   const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
   if (parsed.protocol !== "https:" || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return "";
   if (/^\/(groups?|pages?|events?|watch|marketplace|reel|stories|posts?)(\/|$)/i.test(parsed.pathname)) return "";
-  return allowedDestinationUrl(parsed.href, "facebook", "people");
+  const profileUrl = allowedDestinationUrl(parsed.href, "facebook", "people");
+  if (!profileUrl) return "";
+  const normalized = new URL(profileUrl);
+  const commentId = parsed.searchParams.get("comment_id");
+  if (commentId) normalized.searchParams.set("comment_id", commentId);
+  return normalized.href;
 }
 
 function facebookPostMessageBlocks(source) {

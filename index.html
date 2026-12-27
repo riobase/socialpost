@@ -562,10 +562,11 @@ function renderSearchResults(){
    var author=r.author_name||'Poster name not exposed by the public page';
    var posterProfileUrl='';
    try{var posterProfile=new URL(r.author_url||'');var posterHost=posterProfile.hostname.toLowerCase();var posterPath=posterProfile.pathname.toLowerCase();if(posterProfile.protocol==='https:'&&(posterHost==='facebook.com'||posterHost.endsWith('.facebook.com'))&&posterPath!=='/login'&&!posterPath.startsWith('/login/')&&posterPath!=='/checkpoint'&&!posterPath.startsWith('/checkpoint/'))posterProfileUrl=posterProfile.href}catch(e){}
-   var authorLabel=esc(author);
+   var authorLinkUrl=posterProfileUrl||(author!=='Poster name not exposed by the public page'&&r.url?r.url:'');
+   var authorLabel=authorLinkUrl?'<a href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
    var posterSearchText=String([author!=='Poster name not exposed by the public page'?author:'',postText||excerpt||r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
    var posterSearchUrl=posterSearchText?'https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText):'';
-   var posterLink=posterProfileUrl?'<div><a href="'+esc(posterProfileUrl)+'" target="_blank" rel="noopener">View poster’s profile</a></div>':(posterSearchUrl?'<div><a href="'+esc(posterSearchUrl)+'" target="_blank" rel="noopener" title="Search Facebook for this exact post text to locate its author">Find poster on Facebook</a></div>':'');
+   var posterLink=!posterProfileUrl&&posterSearchUrl?'<div><a href="'+esc(posterSearchUrl)+'" target="_blank" rel="noopener" title="Search Facebook for this exact post text to locate its author">Find poster on Facebook</a></div>':'';
    var status=r.content_status||'Indexed public result';
    var when=r.published_at?'<span> · '+esc(r.published_at)+'</span>':'';
    var content=postText?'<div class="postText">'+esc(postText)+'</div>':(excerpt?'<div class="postText">'+esc(excerpt)+'</div>':'<div class="postText">Complete post text is not publicly available from the indexed page. Open the original post to read it.</div>');
