@@ -135,6 +135,8 @@
 .onepage .platformStepCard .platformSearchRow{margin-top:6px}
 @media(max-width:620px){.onepage .workflowCard{padding:13px}.onepage .postingStep{padding:11px}.onepage .workflowHeading h2{font-size:16px}}
 .searchFallback{margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}.searchFallback p{margin:5px 0 8px}.searchFallback>div+div{margin-top:6px}.searchFallback a{display:inline-block;color:var(--blue);font-weight:700;text-decoration:underline;text-underline-offset:2px;margin-right:5px}
+.onepage .authorProfileAction{display:inline-block;margin-left:5px;font-weight:750;color:#244fbd;text-decoration:underline;text-underline-offset:2px}
+.onepage .authorNameLink{font-weight:750;color:#244fbd;text-decoration:underline;text-underline-offset:2px}
 </style></head>
 <body><main class="main onepage"><header class="top pagehead"><div><div class="eyebrow">SOCIAL PUBLISHING</div><h1>smpost</h1></div><div class="topTools"><button class="btn secondary smallbtn" onclick="backup()">Backup</button><label class="btn ghost smallbtn" for="import">Restore</label><input type="file" id="import" accept="application/json" hidden></div></header>
 <section class="card workflowCard platformStepCard">
@@ -605,7 +607,8 @@ function renderSearchResults(){
    var excerpt=r.post_excerpt||(!r.post_text_complete?r.snippet:'')||'';
    var authorLinkUrl=socialAuthorProfileUrl(r.author_url,r.platform,r.url);
    var author=r.author_name||socialAuthorFallbackName(authorLinkUrl,r.platform)||'Author not publicly identified';
-   var authorLabel=authorLinkUrl?'<a href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
+   var authorLabel=authorLinkUrl?'<a class="authorNameLink" href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
+   var authorProfileAction=authorLinkUrl?'<a class="authorProfileAction" href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+(r.platform==='facebook'?'Open Facebook profile':'Open author profile')+'</a>':'';
    var posterSearchText=String([r.author_name||'',postText||excerpt||r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
    var posterSearchUrl=posterSearchText?'https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText):'';
    var posterLink=r.platform==='facebook'&&posterSearchUrl?'<div><a href="'+esc(posterSearchUrl)+'" target="_blank" rel="noopener" title="Search Facebook for this exact post text to locate its author">Find poster on Facebook</a></div>':'';
@@ -613,7 +616,7 @@ function renderSearchResults(){
    var when=r.published_at?'<span> · '+esc(r.published_at)+'</span>':'';
    var content=postText?'<div class="postText">'+esc(postText)+'</div>':(excerpt?'<div class="postText">'+esc(excerpt)+'</div>':'<div class="postText">Complete post text is not publicly available from the indexed page. Open the original post to read it.</div>');
    var destinationLabel=r.target_url?'<a href="'+esc(r.target_url)+'" target="_blank" rel="noopener">'+esc(r.target_name||'Public destination')+'</a>':esc(r.target_name||'Public destination');
-   return '<div class="result platform-'+esc(r.platform||'other')+'"><div class="resultMain"><span class="resultTitle">'+destinationLabel+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Author:</strong> '+authorLabel+when+'</div>'+content+'<div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">View result</a>'+posterLink+'</div></div>';
+   return '<div class="result platform-'+esc(r.platform||'other')+'"><div class="resultMain"><span class="resultTitle">'+destinationLabel+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Author:</strong> '+authorLabel+authorProfileAction+when+'</div>'+content+'<div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">View result</a>'+posterLink+'</div></div>';
   }
   var match=resultDestination(r),checked=match.destination&&selectedDestinationIds.has(match.destination.id),hasAudience=r.audience_count!==null&&r.audience_count!==undefined&&Number.isFinite(Number(r.audience_count))&&Number(r.audience_count)>=0,audience=hasAudience?'<div class="resultAudience">'+esc(Number(r.audience_count).toLocaleString()+' '+(r.audience_label||'followers'))+'</div>':'';
   var facebookDestination=r.platform==='facebook'&&(r.type==='group'||r.type==='people'),action=facebookDestination?'':'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open result</a>',resultTitle=facebookDestination?'<a href="'+esc(match.url)+'" target="_blank" rel="noopener">'+esc(r.title)+'</a>':esc(r.title);

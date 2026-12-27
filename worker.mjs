@@ -2652,10 +2652,9 @@ function facebookProfileUrl(value) {
   if (/^\/(groups?|pages?|events?|watch|marketplace|reel|stories|posts?)(\/|$)/i.test(parsed.pathname)) return "";
   const profileUrl = allowedDestinationUrl(parsed.href, "facebook", "people");
   if (!profileUrl) return "";
-  const normalized = new URL(profileUrl);
-  const commentId = parsed.searchParams.get("comment_id");
-  if (commentId) normalized.searchParams.set("comment_id", commentId);
-  return normalized.href;
+  // Link to the author's profile itself, not the comment context or tracking query.
+  // profile.php?id=... keeps its required numeric id through allowedDestinationUrl().
+  return new URL(profileUrl).href;
 }
 
 function facebookPostMessageBlocks(source) {

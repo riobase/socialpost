@@ -125,7 +125,7 @@ test("Facebook post search returns public post text and author when exposed", as
     assert.equal(b.returned, 1);
     // Keep the public author name and profile URL when the page exposes them.
     assert.equal(b.results[0].author_name, "Example Writer");
-    assert.equal(b.results[0].author_url, "https://www.facebook.com/example.writer?comment_id=post-comment-123");
+    assert.equal(b.results[0].author_url, "https://www.facebook.com/example.writer/");
     assert.equal(b.results[0].post_text_complete, true);
     assert.match(b.results[0].post_text, /complete public post body/i);
     assert.match(b.results[0].post_excerpt, /Laptop for sale/);
