@@ -2741,7 +2741,7 @@ function facebookStructuredPostAuthor(source) {
     const rawUrl = String(value.url || value.profile_url || value.href || "").trim();
     if (name && (relation || /^(user|page|profile|actor)$/.test(type))) {
       let url = facebookProfileUrl(rawUrl);
-      if (!url && /^\\d{5,}$/.test(id)) {
+      if (!url && /^\d{5,}$/.test(id)) {
         url = facebookProfileUrl("https://www.facebook.com/profile.php?id=" + encodeURIComponent(id));
       }
       if (url && !seen.has(url)) {
@@ -2754,7 +2754,7 @@ function facebookStructuredPostAuthor(source) {
       visit(child, depth + 1, nextRelation);
     }
   };
-  const scripts = Array.from(String(source || "").matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)).slice(0, 80);
+  const scripts = Array.from(String(source || "").matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)).slice(0, 80);
   for (const match of scripts) {
     const raw = match[1].trim();
     if (!raw || raw.length > 250000) continue;
