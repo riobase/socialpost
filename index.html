@@ -365,7 +365,7 @@ function providerStatusText(source){
   else if(p.successful_calls){
    state='returned '+Number(p.raw_results||0)+' candidate page(s)';
    if(p.verified_results_known)state+='; '+Number(p.accepted_results||0)+' verified destination(s)';
-   else state+='; candidates are not verified Facebook groups';
+   else state+='; candidates are not verified destinations';
   }
   else state='request failed';
   if(p.last_error)state+=' ('+p.last_error+')';
@@ -487,7 +487,7 @@ async function discover(){
    if(!Number.isInteger(matchPercent)||matchPercent<1||matchPercent>100){$('searchMsg').textContent='Choose a minimum word match between 1 and 100 percent.';return}
    if(!targetTopic){$('searchMsg').textContent='Enter the name or topic of the public destinations to search.';return}
    if(!Number.isInteger(destLimit)||destLimit<1||destLimit>20){$('searchMsg').textContent='Choose between 1 and 20 destinations to search.';return}
-   $('searchMsg').textContent='Step 1/2: finding Facebook '+platformTypeLabel('facebook',platformSearches[0].type).toLowerCase()+' matching “'+targetTopic+'”…';
+   $('searchMsg').textContent='Step 1/2: finding selected platform destinations matching “'+targetTopic+'”…';
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
      var params=new URLSearchParams({q:targetTopic,location:location,platform:row.platform,type:row.type,limit:String(destLimit),similarity_percent:String(topicSimilaritySetting())});
@@ -519,7 +519,7 @@ async function discover(){
    searchResults=batches.flatMap(function(batch){return batch.results}).filter(function(r){var key=r.url;if(seenPosts.has(key))return false;seenPosts.add(key);return true});
    renderSearchResults();setConnection(true,'Search backend connected.');
    var rawCandidates=batches.reduce(function(total,batch){return total+Number(batch.candidateCount||0)},0);
-   var summary=batches.map(function(batch){var d=batch.diagnostics;var counts=d?' [indexed candidates '+(d.indexed_candidates===undefined?batch.candidateCount:d.indexed_candidates)+', accepted '+d.accepted_posts+', Facebook post URLs '+d.facebook_post_urls+', rejected other URLs '+d.wrong_destination_or_not_post+', phrase mismatches '+(Number(d.phrase_mismatch||0)+Number(d.hydrated_phrase_mismatch||0))+']':'';return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' accepted post(s)'+(batch.candidateCount?' from '+batch.candidateCount+' candidates':''))+counts+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
+   var summary=batches.map(function(batch){var d=batch.diagnostics;var counts=d?' [indexed candidates '+(d.indexed_candidates===undefined?batch.candidateCount:d.indexed_candidates)+', accepted '+d.accepted_posts+', social post URLs '+(d.social_post_urls===undefined?d.facebook_post_urls:d.social_post_urls)+', rejected other URLs '+d.wrong_destination_or_not_post+', phrase mismatches '+(Number(d.phrase_mismatch||0)+Number(d.hydrated_phrase_mismatch||0))+']':'';return (batch.target.title||batch.target.url)+': '+(batch.error?'error ('+batch.error+')':batch.results.length+' accepted post(s)'+(batch.candidateCount?' from '+batch.candidateCount+' candidates':''))+counts+(batch.searchSources?' ['+providerStatusText(batch.searchSources)+']':'')}).join(' · ');
    if(searchResults.length){$('searchMsg').textContent='Found '+searchResults.length+' matching indexed public post(s) in total across '+batches.length+' destination(s). Limit: up to '+limit+' per destination; public indexes may return fewer. '+summary+'.';}
    else{
     var sources=batches.map(function(batch){return batch.searchSources}).filter(Boolean);
@@ -528,7 +528,7 @@ async function discover(){
     var allTargetsFailed=batches.length>0&&batches.every(function(batch){return !!batch.error});
     if(allTargetsFailed||(!providersAvailable&&providersFailed))$('searchMsg').textContent='Post search could not reach any public search provider for these destinations. '+summary+'. This is a search-service/provider failure, not a no-match result. Retry when the providers are reachable.';
     else if(batches.some(function(batch){return batch.error})&&batches.every(function(batch){return !!batch.error||!batch.searchSources||Number(batch.searchSources.available_count||0)===0}))$('searchMsg').textContent='Post search failed or timed out for the destinations below. This is not a confirmed no-match result. '+summary;
-    else $('searchMsg').textContent='Checked '+batches.length+' destination(s); no matching public posts survived the filters. The diagnostic counts below show whether providers returned links, whether those links were Facebook posts from the selected destination, and whether they matched your phrase. '+summary+'. Facebook may not expose some posts publicly.';
+    else $('searchMsg').textContent='Checked '+batches.length+' destination(s); no matching public posts survived the filters. The diagnostic counts below show whether providers returned post links from the selected destinations and whether they matched your phrase. '+summary+'. Some platforms may hide posts behind login or omit them from public indexes.';
    }
    return;
   }
@@ -611,8 +611,8 @@ async function searchPostsInDestination(index){
   renderSearchResults();setConnection(true,'Search backend connected.');
   $('searchMsg').textContent=searchResults.length
    ?'Found '+searchResults.length+' matching public post(s) in '+(destination.title||'this destination')+'. Writer names and profile links appear when the platform exposes them publicly.'
-   :'No matching public posts were exposed by the indexes for this group. Facebook may hide posts behind login or not index them.';
- }catch(error){$('searchMsg').textContent='Could not search posts in this group: '+(error.message||'unknown error')}
+   :'No matching public posts were exposed by the indexes for this destination. The platform may hide posts behind login or not index them.';
+ }catch(error){$('searchMsg').textContent='Could not search posts in this destination: '+(error.message||'unknown error')}
 }
 function toggleSearchResult(i,checked){var r=searchResults[i];if(!r)return;var match=resultDestination(r),dest=match.destination;if(checked){if(!dest){dest={id:uid(),platform:r.platform,type:r.type,name:r.title,url:match.url,area:$('searchLocation').value.trim(),notes:r.snippet||''};state.destinations.push(dest)}selectedDestinationIds.add(dest.id)}else if(dest){selectedDestinationIds.delete(dest.id)}persist();render();renderSearchResults()}
 function removeDest(id){state.destinations=state.destinations.filter(function(x){return x.id!==id});selectedDestinationIds.delete(id);persist();render()}

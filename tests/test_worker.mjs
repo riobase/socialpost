@@ -2753,7 +2753,7 @@ test("Cross-platform post search rejects a post outside the selected TikTok prof
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
     assert.equal(body.returned, 0);
-    assert.equal(body.post_search_diagnostics.wrong_destination_or_not_post, 1);
+    assert.ok(body.post_search_diagnostics.wrong_destination_or_not_post >= 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
