@@ -2758,3 +2758,50 @@ test("Cross-platform post search rejects a post outside the selected TikTok prof
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Generic website and LinkedIn company post search expose only validated author profile pages", async () => {
+  const fixtures = [
+    {
+      platform: "other", type: "other", target: "https://example.org/news",
+      post: "https://example.org/news/math-class", host: "example.org",
+      html: '<html><head><meta name="author" content="Jane Doe"><meta property="og:title" content="Math class"><meta property="og:description" content="Math class learning resources."></head><body><a rel="author" href="/authors/jane-doe">Jane Doe</a></body></html>',
+      author: "Jane Doe", authorUrl: "https://example.org/authors/jane-doe"
+    },
+    {
+      platform: "linkedin", type: "page", target: "https://www.linkedin.com/company/example-school",
+      post: "https://www.linkedin.com/posts/example-school_activity-123456789/",
+      host: "www.linkedin.com",
+      html: '<html><head><meta name="author" content="Example School"><meta property="og:author:url" content="https://www.linkedin.com/company/example-school"><meta property="og:title" content="Math class"><meta property="og:description" content="Math class learning resources."></head></html>',
+      author: "Example School", authorUrl: "https://www.linkedin.com/company/example-school"
+    }
+  ];
+  for (const fixture of fixtures) {
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+        return json([{ title: "Math class learning resources", url: fixture.post, description: "Math class learning resources." }]);
+      }
+      if (parsed.hostname === fixture.host) {
+        return new Response(fixture.html, { status: 200, headers: { "content-type": "text/html" } });
+      }
+      if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+      if (["r.jina.ai", "html.duckduckgo.com", "search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+      throw new Error("Unexpected URL " + url);
+    };
+    try {
+      const params = new URLSearchParams({
+        q: "math class", mode: "posts", platform: fixture.platform, type: fixture.type,
+        limit: "5", target_url: fixture.target, target_name: fixture.author
+      });
+      const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.returned, 1, JSON.stringify(body));
+      assert.equal(body.results[0].author_name, fixture.author);
+      assert.equal(body.results[0].author_url, fixture.authorUrl);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});

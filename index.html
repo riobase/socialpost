@@ -554,9 +554,13 @@ function resultDestination(r){var url=r.platform==='facebook'&&r.type==='group'?
 function socialAuthorProfileUrl(value,platform,postUrl){
  var raw=String(value||'').trim();if(!raw)return '';
  var bases={facebook:'https://www.facebook.com/',instagram:'https://www.instagram.com/',tiktok:'https://www.tiktok.com/',telegram:'https://t.me/',x:'https://x.com/',linkedin:'https://www.linkedin.com/',youtube:'https://www.youtube.com/',pinterest:'https://www.pinterest.com/'};
- var u;try{u=new URL(raw,bases[platform]||'https://example.com')}catch(e){return ''}
+ var u;try{u=new URL(raw,platform==='other'?postUrl:(bases[platform]||'https://example.com'))}catch(e){return ''}
  if(u.protocol!=='https:'||u.username||u.password)return '';
  var host=u.hostname.toLowerCase().replace(/^www\./,''),path=u.pathname.replace(/\/+$/,'')||'/';
+ if(platform==='other'){
+  try{var post=new URL(postUrl),postHost=post.hostname.toLowerCase().replace(/^www\./,'');if(host!==postHost||path==='/'||path===post.pathname.replace(/\/+$/,'')||/^\/(?:login|signin|signup|search|tag|category|help|privacy|terms)(\/|$)/i.test(path))return ''}catch(e){return ''}
+  u.search='';u.hash='';return u.href;
+ }
  var domains={facebook:['facebook.com'],instagram:['instagram.com'],tiktok:['tiktok.com'],telegram:['t.me'],x:['x.com','twitter.com'],linkedin:['linkedin.com'],youtube:['youtube.com'],pinterest:['pinterest.com']};
  if(!(domains[platform]||[]).some(function(d){return host===d||host.endsWith('.'+d)}))return '';
  if(platform==='facebook'){
@@ -566,15 +570,15 @@ function socialAuthorProfileUrl(value,platform,postUrl){
  else if(platform==='tiktok'&&!/^\/@[^/]+$/i.test(path))return '';
  else if(platform==='telegram'&&!/^\/[A-Za-z0-9_]{5,32}$/i.test(path))return '';
  else if(platform==='x'&&(!/^\/[A-Za-z0-9_]{1,15}$/i.test(path)||/^\/(?:i|home|explore|search|settings|messages|notifications|compose|intent|share|hashtag)$/i.test(path)))return '';
- else if(platform==='linkedin'&&!/^\/in\/[^/]+$/i.test(path))return '';
+ else if(platform==='linkedin'&&!/^\/(?:in|company|school)\/[^/]+$/i.test(path))return '';
  else if(platform==='youtube'&&!/^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)$/i.test(path))return '';
  else if(platform==='pinterest'&&(!/^\/[^/]+$/i.test(path)||/^\/(?:pin|ideas|_created|_saved)$/i.test(path)))return '';
- else if(platform==='other')return '';
- if(postUrl){try{var post=new URL(postUrl);if(post.href.replace(/\/+$/,'')===u.href.replace(/\/+$/,''))return ''}catch(e){}}
+ if(postUrl){try{var postPage=new URL(postUrl);if(postPage.href.replace(/\/+$/,'')===u.href.replace(/\/+$/,''))return ''}catch(e){}}
  if(platform!=='facebook')u.search='';
  u.hash='';
  return u.href;
 }
+
 function renderSearchResults(){
  var box=$('searchResults');
  box.innerHTML=searchResults.map(function(r,i){

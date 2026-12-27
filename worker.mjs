@@ -2814,10 +2814,10 @@ function facebookPostMetadata(html, query) {
 }
 
 
-function platformAuthorProfileUrl(value, platform) {
+function platformAuthorProfileUrl(value, platform, postUrl) {
   const raw = decodeEntities(String(value || "")).trim();
   if (!raw) return "";
-  const base = {
+  const bases = {
     instagram: "https://www.instagram.com/",
     tiktok: "https://www.tiktok.com/",
     telegram: "https://t.me/",
@@ -2825,12 +2825,22 @@ function platformAuthorProfileUrl(value, platform) {
     linkedin: "https://www.linkedin.com/",
     youtube: "https://www.youtube.com/",
     pinterest: "https://www.pinterest.com/"
-  }[platform];
+  };
   let parsed;
-  try { parsed = new URL(raw, base || "https://example.com"); } catch (_) { return ""; }
+  try { parsed = new URL(raw, platform === "other" ? postUrl : (bases[platform] || "https://example.com")); } catch (_) { return ""; }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
   const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
   const path = parsed.pathname.replace(/\/+$/, "") || "/";
+  if (platform === "other") {
+    let post;
+    try { post = new URL(postUrl); } catch (_) { return ""; }
+    const postHost = post.hostname.toLowerCase().replace(/^www\./, "");
+    if (host !== postHost || path === "/" || path === post.pathname.replace(/\/+$/, "") ||
+        /^\/(?:login|signin|signup|search|tag|category|help|privacy|terms)(?:\/|$)/i.test(path)) return "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.href;
+  }
   const domains = {
     instagram: ["instagram.com"], tiktok: ["tiktok.com"], telegram: ["t.me"],
     x: ["x.com", "twitter.com"], linkedin: ["linkedin.com"],
@@ -2841,7 +2851,7 @@ function platformAuthorProfileUrl(value, platform) {
   if (platform === "tiktok" && !/^\/@[^/]+$/i.test(path)) return "";
   if (platform === "telegram" && !/^\/[A-Za-z0-9_]{5,32}$/i.test(path)) return "";
   if (platform === "x" && (!/^\/[A-Za-z0-9_]{1,15}$/i.test(path) || /^\/(?:i|home|explore|search|settings|messages|notifications|compose|intent|share|hashtag)$/i.test(path))) return "";
-  if (platform === "linkedin" && !/^\/in\/[^/]+$/i.test(path)) return "";
+  if (platform === "linkedin" && !/^\/(?:in|company|school)\/[^/]+$/i.test(path)) return "";
   if (platform === "youtube" && !/^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)$/i.test(path)) return "";
   if (platform === "pinterest" && (!/^\/[^/]+$/i.test(path) || /^\/(?:pin|ideas|_created|_saved)$/i.test(path))) return "";
   parsed.search = "";
@@ -2953,7 +2963,7 @@ function socialPostMetadata(html, query, platform, postUrl) {
     authorCandidateUrl = authorCandidateUrl || author;
     author = "";
   }
-  if (/^https?:\/\//i.test(articleAuthor)) {
+  if (/^https?:\/\//i.test(articleAuthor) || (platform === "other" && /^\/(?!\/)/.test(articleAuthor))) {
     authorCandidateUrl = authorCandidateUrl || articleAuthor;
   } else if (!author && articleAuthor) {
     author = articleAuthor;
@@ -2969,8 +2979,8 @@ function socialPostMetadata(html, query, platform, postUrl) {
     if (platform === "x") authorCandidateUrl = "https://x.com/" + twitterCreator.replace(/^@/, "");
     else if (platform === "tiktok") authorCandidateUrl = "https://www.tiktok.com/@" + twitterCreator.replace(/^@/, "");
   }
-  if (authorCandidateUrl && !/^https?:\/\//i.test(authorCandidateUrl)) authorCandidateUrl = "";
-  let authorUrl = platformAuthorProfileUrl(authorCandidateUrl, platform);
+  if (authorCandidateUrl && !/^https?:\/\//i.test(authorCandidateUrl) && !(platform === "other" && /^\/(?!\/)/.test(authorCandidateUrl))) authorCandidateUrl = "";
+  let authorUrl = platformAuthorProfileUrl(authorCandidateUrl, platform, postUrl);
   let excerpt = meta(["og:description", "description", "twitter:description"]);
   let title = meta(["og:title", "twitter:title", "headline"]);
   let publishedAt = meta(["article:published_time", "datepublished", "datecreated", "uploadDate"]);
@@ -2991,7 +3001,7 @@ function socialPostMetadata(html, query, platform, postUrl) {
           const name = typeof item === "string" ? item : String(item && (item.name || item.alternateName) || "");
           if (!author && name && !/^https?:\/\//i.test(name)) author = name.slice(0, 240);
           const url = typeof item === "object" && item ? (item.url || (Array.isArray(item.sameAs) ? item.sameAs[0] : item.sameAs || "")) : (/^https?:\/\//i.test(name) ? name : "");
-          authorUrl = authorUrl || platformAuthorProfileUrl(url, platform);
+          authorUrl = authorUrl || platformAuthorProfileUrl(url, platform, postUrl);
         }
         if (!publishedAt && value.datePublished) publishedAt = String(value.datePublished).slice(0, 80);
         if (!title && value.headline) title = String(value.headline).slice(0, 240);
@@ -3015,13 +3025,13 @@ function socialPostMetadata(html, query, platform, postUrl) {
       const label = stripMarkup(match[2]).toLowerCase().replace(/\s+/g, " ").trim();
       const rel = getAttribute(attrs, "rel").toLowerCase().split(/\s+/);
       if (label !== wanted && !rel.includes("author")) continue;
-      authorUrl = authorUrl || platformAuthorProfileUrl(getAttribute(attrs, "href"), platform);
+      authorUrl = authorUrl || platformAuthorProfileUrl(getAttribute(attrs, "href"), platform, postUrl);
       if (authorUrl) break;
     }
   }
   if (!author && authorUrl) {
     const authorLink = Array.from(source.matchAll(/<a\b([^>]*)>([\s\S]{0,1200}?)<\/a\s*>/gi)).find(function (match) {
-      return platformAuthorProfileUrl(getAttribute(match[1] || "", "href"), platform) === authorUrl;
+      return platformAuthorProfileUrl(getAttribute(match[1] || "", "href"), platform, postUrl) === authorUrl;
     });
     if (authorLink) author = stripMarkup(authorLink[2]).slice(0, 240);
   }
@@ -3042,10 +3052,11 @@ function socialPostMetadata(html, query, platform, postUrl) {
 
 function socialPostMatchesTarget(target, details) {
   const platform = target.platform;
-  const authorUrl = platformAuthorProfileUrl(details && details.author_url, platform);
+  const authorUrl = platformAuthorProfileUrl(details && details.author_url, platform, target.url);
   if (!authorUrl) return true;
   if ((platform === "instagram" && target.type === "profile") ||
-      (platform === "linkedin" && target.type === "profile") ||
+      (platform === "linkedin" && (target.type === "profile" || target.type === "page")) ||
+      (platform === "youtube" && target.type === "channel") ||
       (platform === "pinterest" && (target.type === "profile" || target.type === "board"))) {
     const destinationUrl = platformAuthorProfileUrl(target.url, platform);
     if (!destinationUrl) return true;
@@ -3057,6 +3068,9 @@ function socialPostMatchesTarget(target, details) {
       const author = new URL(authorUrl).pathname.split("/").filter(Boolean)[0] || "";
       const owner = new URL(target.url).pathname.split("/").filter(Boolean)[0] || "";
       return author.toLowerCase() === owner.toLowerCase();
+    }
+    if (platform === "linkedin" && target.type === "page") {
+      return identity(authorUrl) === identity(destinationUrl);
     }
     return identity(authorUrl) === identity(destinationUrl);
   }
