@@ -3010,13 +3010,23 @@ function socialPostMetadata(html, query, platform, postUrl) {
       visit(roots, 0);
     } catch (_) {}
   }
-  if (!authorUrl && platform === "x") {
+  if (platform === "x") {
     const match = new URL(postUrl).pathname.match(/^\/([^/]+)\/status\/\d+/i);
-    if (match) authorUrl = platformAuthorProfileUrl("https://x.com/" + match[1], platform);
+    if (match) {
+      let handle = match[1];
+      try { handle = decodeURIComponent(handle); } catch (_) {}
+      authorUrl = authorUrl || platformAuthorProfileUrl("https://x.com/" + match[1], platform, postUrl);
+      if (!author) author = "@" + handle;
+    }
   }
-  if (!authorUrl && platform === "tiktok") {
+  if (platform === "tiktok") {
     const match = new URL(postUrl).pathname.match(/^\/(@[^/]+)\/(?:video|photo)\/\d+/i);
-    if (match) authorUrl = platformAuthorProfileUrl("https://www.tiktok.com/" + match[1], platform);
+    if (match) {
+      let handle = match[1];
+      try { handle = decodeURIComponent(handle); } catch (_) {}
+      authorUrl = authorUrl || platformAuthorProfileUrl("https://www.tiktok.com/" + match[1], platform, postUrl);
+      if (!author) author = handle;
+    }
   }
   if (author) {
     const wanted = author.toLowerCase().replace(/\s+/g, " ").trim();

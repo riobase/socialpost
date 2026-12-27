@@ -2734,6 +2734,52 @@ test("Cross-platform post search returns actual TikTok and X author profiles whe
   }
 });
 
+test("Cross-platform post search exposes X and TikTok author handles from verified post permalinks", async () => {
+  const fixtures = [
+    {
+      platform: "tiktok", target: "https://www.tiktok.com/@teacherone",
+      post: "https://www.tiktok.com/@teacherone/video/1234567890",
+      host: "www.tiktok.com", author: "@teacherone", authorUrl: "https://www.tiktok.com/@teacherone"
+    },
+    {
+      platform: "x", target: "https://x.com/teacherone",
+      post: "https://x.com/teacherone/status/1234567890",
+      host: "x.com", author: "@teacherone", authorUrl: "https://x.com/teacherone"
+    }
+  ];
+  for (const fixture of fixtures) {
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+        return json([{ title: "Math class discussion", url: fixture.post, description: "Math class discussion and teacher resources." }]);
+      }
+      if (parsed.hostname === fixture.host) {
+        return new Response('<html><head><meta property="og:title" content="Math class discussion"><meta property="og:description" content="Math class discussion and teacher resources."></head></html>', {
+          status: 200, headers: { "content-type": "text/html" }
+        });
+      }
+      if (parsed.hostname === "www.bing.com") return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200, headers: { "content-type": "application/rss+xml" } });
+      if (["r.jina.ai", "html.duckduckgo.com", "search.jeremyh.xyz", "shrt.win", "searx.ononoki.org"].includes(parsed.hostname)) return new Response("blocked", { status: 503 });
+      throw new Error("Unexpected URL " + url);
+    };
+    try {
+      const params = new URLSearchParams({
+        q: "math class", mode: "posts", platform: fixture.platform, type: "profile",
+        limit: "5", target_url: fixture.target, target_name: "Teacher One"
+      });
+      const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.returned, 1, JSON.stringify(body));
+      assert.equal(body.results[0].author_name, fixture.author);
+      assert.equal(body.results[0].author_url, fixture.authorUrl);
+      assert.equal(body.results[0].url, fixture.post);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});
+
 test("Cross-platform post search rejects a post outside the selected TikTok profile", async () => {
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
