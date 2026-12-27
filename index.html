@@ -145,7 +145,7 @@
 
 <section class="card workflowCard searchStepCard">
 <div class="workflowHeading"><span class="workflowNumber searchNumber">2</span><div><h2>Searching</h2></div></div>
-<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Group / Page / Person name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum query-term match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Minimum share of the query terms that must match in a post.</small></div></div>
+<div class="row searchModeRow"><div class="field grow"><label for="searchMode">Search mode</label><select id="searchMode" onchange="searchModeChanged()"><option value="names">Find destination names</option><option value="posts">Find matching posts inside destinations</option></select></div><div class="field grow hidden" id="postTargetTopicWrap"><label for="postTargetTopic">1. Which destinations? (Name or topic)</label><input id="postTargetTopic" placeholder="e.g. Nerdy Immigration Lawyers"></div><div class="field countfield hidden" id="postLimitWrap"><label for="postLimit">Maximum posts to return per destination</label><input id="postLimit" type="number" min="1" max="100" step="1" value="100" inputmode="numeric"></div><div class="field countfield hidden" id="postMatchPercentWrap"><label for="postMatchPercent">Minimum query-term match (%)</label><input id="postMatchPercent" type="number" min="1" max="100" step="1" value="20" inputmode="numeric"><small>Minimum share of the query terms that must match in a post.</small></div></div>
 <div class="row similarityRow"><div class="field"><label for="topicSimilarity">Minimum topic similarity (%)</label><input id="topicSimilarity" type="number" min="1" max="100" step="1" value="70" inputmode="numeric" oninput="saveTopicSimilarity()" onchange="saveTopicSimilarity()"><small>Same matching rules for Arabic, English, Chinese, and other scripts. Lower values accept more spelling differences.</small></div></div>
 <div class="row searchrow">
 <div class="field grow"><label id="topicLabel" for="topic">Search topic</label><input id="topic" placeholder="e.g. education"></div>
@@ -485,10 +485,8 @@ async function discover(){
   if(mode==='posts'){
    var targetTopic=$('postTargetTopic').value.trim(),destLimit=Number($('searchCount').value),matchPercent=Number($('postMatchPercent').value);
    if(!Number.isInteger(matchPercent)||matchPercent<1||matchPercent>100){$('searchMsg').textContent='Choose a minimum word match between 1 and 100 percent.';return}
-   if(!targetTopic){$('searchMsg').textContent='Enter the name or topic of the Facebook destination(s) to search. For example: Iraqi laptop groups.';return}
+   if(!targetTopic){$('searchMsg').textContent='Enter the name or topic of the public destinations to search.';return}
    if(!Number.isInteger(destLimit)||destLimit<1||destLimit>20){$('searchMsg').textContent='Choose between 1 and 20 destinations to search.';return}
-   var unsupported=platformSearches.some(function(row){return row.platform!=='facebook'||!['group','page','people'].includes(row.type)});
-   if(unsupported){$('searchMsg').textContent='Post search currently supports Facebook public Groups, Pages, and indexed personal profiles. Set the platform to Facebook and choose the destination type above.';return}
    $('searchMsg').textContent='Step 1/2: finding Facebook '+platformTypeLabel('facebook',platformSearches[0].type).toLowerCase()+' matching “'+targetTopic+'”…';
    var discoveryBatches=await Promise.all(platformSearches.map(async function(row){
     try{
@@ -510,10 +508,10 @@ async function discover(){
    var selectedTargets=targets.slice(0,destLimit);
    var batches=await Promise.all(selectedTargets.map(async function(target){
     try{
-     var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:target.type,limit:String(limit),match_percent:String(matchPercent),similarity_percent:String(topicSimilaritySetting()),target_url:target.url,target_name:target.title||target.name||target.url});
+     var params=new URLSearchParams({q:keyword,mode:'posts',platform:target.platform,type:target.type,limit:String(limit),match_percent:String(matchPercent),similarity_percent:String(topicSimilaritySetting()),target_url:target.url,target_name:target.title||target.name||target.url});
      var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
      if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
-     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:'facebook',type:target.type,target_name:target.title||target.name||target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
+     return {target:target,results:(data.results||[]).map(function(r){return Object.assign({},r,{kind:'post',platform:target.platform,type:target.type,target_name:target.title||target.name||target.url,target_url:target.url})}),candidateCount:Number(data.candidate_count||0),diagnostics:data.post_search_diagnostics||null,searchSources:data.search_sources||null,error:''};
     }catch(error){return {target:target,results:[],searchSources:error.searchSources||null,error:error.name==='AbortError'?'Request timed out after 150 seconds':(error.message||'Post search failed')}}
     finally{completedTargets++;$('searchMsg').textContent='Step 2/2: checked '+completedTargets+' of '+selectedTargets.length+' destinations…';}
    }));
@@ -553,6 +551,30 @@ async function discover(){
  }catch(e){browserSearchFallback(mode==='posts'?($('postTargetTopic').value.trim()||keyword):keyword,location,platformSearches,'Search could not complete: '+(e.message||'unknown error')+'. Use the direct browser links below.')}
 }
 function resultDestination(r){var url=r.platform==='facebook'&&r.type==='group'?canonicalFacebookGroupUrl({platform:r.platform,type:r.type,url:r.url}):r.url;return {url:url,destination:state.destinations.find(function(d){return d.platform===r.platform&&d.type===r.type&&canonicalFacebookGroupUrl(d)===url})}}
+function socialAuthorProfileUrl(value,platform,postUrl){
+ var raw=String(value||'').trim();if(!raw)return '';
+ var bases={facebook:'https://www.facebook.com/',instagram:'https://www.instagram.com/',tiktok:'https://www.tiktok.com/',telegram:'https://t.me/',x:'https://x.com/',linkedin:'https://www.linkedin.com/',youtube:'https://www.youtube.com/',pinterest:'https://www.pinterest.com/'};
+ var u;try{u=new URL(raw,bases[platform]||'https://example.com')}catch(e){return ''}
+ if(u.protocol!=='https:'||u.username||u.password)return '';
+ var host=u.hostname.toLowerCase().replace(/^www\./,''),path=u.pathname.replace(/\/+$/,'')||'/';
+ var domains={facebook:['facebook.com'],instagram:['instagram.com'],tiktok:['tiktok.com'],telegram:['t.me'],x:['x.com','twitter.com'],linkedin:['linkedin.com'],youtube:['youtube.com'],pinterest:['pinterest.com']};
+ if(!(domains[platform]||[]).some(function(d){return host===d||host.endsWith('.'+d)}))return '';
+ if(platform==='facebook'){
+  if(/^\/(groups?|pages?|events?|watch|marketplace|reel|stories|posts?|login|checkpoint)(\/|$)/i.test(path))return '';
+  if(!/^\/(?:people\/[^/]+(?:\/[^/]+)?|profile\.php|[^/]+)$/i.test(path))return '';
+ }else if(platform==='instagram'&&(!/^\/[^/]+$/i.test(path)||/^\/(?:p|reel|tv|explore|stories|direct|accounts|about|developer)$/i.test(path)))return '';
+ else if(platform==='tiktok'&&!/^\/@[^/]+$/i.test(path))return '';
+ else if(platform==='telegram'&&!/^\/[A-Za-z0-9_]{5,32}$/i.test(path))return '';
+ else if(platform==='x'&&(!/^\/[A-Za-z0-9_]{1,15}$/i.test(path)||/^\/(?:i|home|explore|search|settings|messages|notifications|compose|intent|share|hashtag)$/i.test(path)))return '';
+ else if(platform==='linkedin'&&!/^\/in\/[^/]+$/i.test(path))return '';
+ else if(platform==='youtube'&&!/^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)$/i.test(path))return '';
+ else if(platform==='pinterest'&&(!/^\/[^/]+$/i.test(path)||/^\/(?:pin|ideas|_created|_saved)$/i.test(path)))return '';
+ else if(platform==='other')return '';
+ if(postUrl){try{var post=new URL(postUrl);if(post.href.replace(/\/+$/,'')===u.href.replace(/\/+$/,''))return ''}catch(e){}}
+ if(platform!=='facebook')u.search='';
+ u.hash='';
+ return u.href;
+}
 function renderSearchResults(){
  var box=$('searchResults');
  box.innerHTML=searchResults.map(function(r,i){
@@ -560,41 +582,35 @@ function renderSearchResults(){
    var postText=r.post_text_complete&&r.post_text?r.post_text:'';
    var excerpt=r.post_excerpt||(!r.post_text_complete?r.snippet:'')||'';
    var author=r.author_name||'Poster name not exposed by the public page';
-   var posterProfileUrl='';
-   try{var posterProfile=new URL(r.author_url||'');var posterHost=posterProfile.hostname.toLowerCase();var posterPath=posterProfile.pathname.toLowerCase();if(posterProfile.protocol==='https:'&&(posterHost==='facebook.com'||posterHost.endsWith('.facebook.com'))&&posterPath!=='/login'&&!posterPath.startsWith('/login/')&&posterPath!=='/checkpoint'&&!posterPath.startsWith('/checkpoint/'))posterProfileUrl=posterProfile.href}catch(e){}
-   var authorLinkUrl=posterProfileUrl||(author!=='Poster name not exposed by the public page'&&r.url?r.url:'');
+   var authorLinkUrl=socialAuthorProfileUrl(r.author_url,r.platform,r.url);
    var authorLabel=authorLinkUrl?'<a href="'+esc(authorLinkUrl)+'" target="_blank" rel="noopener">'+esc(author)+'</a>':esc(author);
-   var posterSearchText=String([author!=='Poster name not exposed by the public page'?author:'',postText||excerpt||r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
-   var posterSearchUrl=posterSearchText?'https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText):'';
-   var posterLink=!posterProfileUrl&&posterSearchUrl?'<div><a href="'+esc(posterSearchUrl)+'" target="_blank" rel="noopener" title="Search Facebook for this exact post text to locate its author">Find poster on Facebook</a></div>':'';
    var status=r.content_status||'Indexed public result';
    var when=r.published_at?'<span> · '+esc(r.published_at)+'</span>':'';
    var content=postText?'<div class="postText">'+esc(postText)+'</div>':(excerpt?'<div class="postText">'+esc(excerpt)+'</div>':'<div class="postText">Complete post text is not publicly available from the indexed page. Open the original post to read it.</div>');
-   return '<div class="result platform-facebook"><div class="resultMain"><span class="resultTitle">'+esc(r.target_name||'Facebook destination')+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Writer:</strong> '+authorLabel+when+'</div>'+content+'<div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">View result</a>'+posterLink+'</div></div>';
+   var destinationLabel=r.target_url?'<a href="'+esc(r.target_url)+'" target="_blank" rel="noopener">'+esc(r.target_name||'Public destination')+'</a>':esc(r.target_name||'Public destination');
+   return '<div class="result platform-'+esc(r.platform||'other')+'"><div class="resultMain"><span class="resultTitle">'+destinationLabel+' · '+esc(r.title||'Public post')+'</span><div class="postMeta"><strong>Writer:</strong> '+authorLabel+when+'</div>'+content+'<div class="postStatus">'+esc(status)+'</div><a href="'+esc(r.url)+'" target="_blank" rel="noopener">View result</a></div></div>';
   }
   var match=resultDestination(r),checked=match.destination&&selectedDestinationIds.has(match.destination.id),hasAudience=r.audience_count!==null&&r.audience_count!==undefined&&Number.isFinite(Number(r.audience_count))&&Number(r.audience_count)>=0,audience=hasAudience?'<div class="resultAudience">'+esc(Number(r.audience_count).toLocaleString()+' '+(r.audience_label||'followers'))+'</div>':'';
   var facebookDestination=r.platform==='facebook'&&(r.type==='group'||r.type==='people'),action=facebookDestination?'':'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open result</a>',resultTitle=facebookDestination?'<a href="'+esc(match.url)+'" target="_blank" rel="noopener">'+esc(r.title)+'</a>':esc(r.title);
-  var posterSearchText=String([r.title||'',r.snippet||''].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim().slice(0,700);
   var topicSimilarity=Number(r.topic_similarity_percent),similarityLabel=Number.isFinite(topicSimilarity)?'<div class="resultAudience">Topic similarity: '+Math.round(topicSimilarity)+'%</div>':'';
-  var posterSearchLink=r.platform==='facebook'&&r.type==='group'&&posterSearchText?'<div><a href="https://www.facebook.com/search/posts/?q='+encodeURIComponent(posterSearchText)+'" target="_blank" rel="noopener" title="Search Facebook for the exact text shown in this result">Find poster on Facebook</a></div>':'';
-  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+resultTitle+'</span>'+audience+similarityLabel+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+posterSearchLink+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
+  return '<div class="result platform-'+esc(r.platform)+'"><div class="resultMain"><span class="resultTitle">'+resultTitle+'</span>'+audience+similarityLabel+'<div class="resultSnippet">'+esc(r.snippet||r.url)+'</div>'+action+'</div><label class="resultSelect"><input type="checkbox" '+(checked?'checked':'')+' onchange="toggleSearchResult('+i+',this.checked)">Select</label></div>';
  }).join('');
 }
 async function searchPostsInDestination(index){
  var destination=searchResults[index],keyword=$('topic').value.trim();
- if(!destination||destination.platform!=='facebook'||destination.type!=='group')return;
+ if(!destination)return;
  if(!keyword){$('searchMsg').textContent='Enter a topic before searching for posts.';return}
  var limit=Math.max(1,Math.min(100,Number($('postLimit').value)||100));
  var matchPercent=Math.max(1,Math.min(100,Number($('postMatchPercent').value)||20));
- $('searchMsg').textContent='Searching matching public posts in '+(destination.title||'this Facebook Group')+'…';
+ $('searchMsg').textContent='Searching matching public posts in '+(destination.title||'this destination')+'…';
  try{
-  var params=new URLSearchParams({q:keyword,mode:'posts',platform:'facebook',type:'group',limit:String(limit),match_percent:String(matchPercent),similarity_percent:String(topicSimilaritySetting()),target_url:destination.url,target_name:destination.title||destination.url});
+  var params=new URLSearchParams({q:keyword,mode:'posts',platform:destination.platform,type:destination.type,limit:String(limit),match_percent:String(matchPercent),similarity_percent:String(topicSimilaritySetting()),target_url:destination.url,target_name:destination.title||destination.url});
   var outcome=await fetchDiscoveryJson(params,150000),response=outcome.response,data=outcome.data;
   if(!response.ok)throw Error((data.error||'Post search failed')+(data.detail?' — '+data.detail:''));
-  searchResults=(data.results||[]).map(function(post){return Object.assign({},post,{kind:'post',platform:'facebook',type:'group',target_name:destination.title||destination.url})});
+  searchResults=(data.results||[]).map(function(post){return Object.assign({},post,{kind:'post',platform:destination.platform,type:destination.type,target_name:destination.title||destination.url,target_url:destination.url})});
   renderSearchResults();setConnection(true,'Search backend connected.');
   $('searchMsg').textContent=searchResults.length
-   ?'Found '+searchResults.length+' matching public post(s) in '+(destination.title||'this Facebook Group')+'. Full post text and poster names appear when Facebook exposes them publicly.'
+   ?'Found '+searchResults.length+' matching public post(s) in '+(destination.title||'this destination')+'. Writer names and profile links appear when the platform exposes them publicly.'
    :'No matching public posts were exposed by the indexes for this group. Facebook may hide posts behind login or not index them.';
  }catch(error){$('searchMsg').textContent='Could not search posts in this group: '+(error.message||'unknown error')}
 }
