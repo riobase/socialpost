@@ -2847,6 +2847,8 @@ function facebookPostMetadata(html, query) {
         (!query || postQueryMatches(query, title, candidate, 20));
     })
     .sort(function (a, b) { return b.length - a.length; })[0] || "";
+  // Only a structured post actor is reliable enough to identify the actual Facebook poster.
+  if (!structuredAuthor) { author = ""; authorUrl = ""; }
   if (isFacebookLoginWallText(author)) author = "";
   return {
     author_name: author,
