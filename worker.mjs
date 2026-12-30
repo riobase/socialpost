@@ -52,7 +52,12 @@ async function fetchSearchProvider(input, init) {
       try {
         response = await fetch(input, init);
       } catch (error) {
-        if (attempt >= SEARCH_PROVIDER_MAX_RETRIES || (init && init.signal && init.signal.aborted)) throw error;
+        const message = String(error && error.message || error || "");
+        const retryableNetworkError = error instanceof TypeError ||
+          (error && error.name === "TypeError") ||
+          /failed to fetch|network error|connection (?:reset|closed|refused)|socket hang up|timed out/i.test(message);
+        if (!retryableNetworkError || attempt >= SEARCH_PROVIDER_MAX_RETRIES ||
+            (init && init.signal && init.signal.aborted)) throw error;
         await waitForSearchProvider(350 * (attempt + 1));
         continue;
       }
