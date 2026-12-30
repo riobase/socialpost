@@ -7,6 +7,79 @@ const SEARCH_RESULTS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const SEARCH_RESULTS_CACHE_OBJECT_NAME = "smpost-public-search-results-v1";
 const SEARCH_RESULTS_CACHE_OWNER_ID = "0".repeat(64);
 
+const SEARCH_PROVIDER_MIN_INTERVAL_MS = 250;
+const SEARCH_PROVIDER_MAX_RETRIES = 1;
+const SEARCH_PROVIDER_QUEUES = new Map();
+const SEARCH_PROVIDER_LAST_REQUEST_AT = new Map();
+
+function waitForSearchProvider(milliseconds) {
+  return new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
+}
+
+function searchProviderRetryDelay(response, attempt) {
+  const retryAfter = String(response && response.headers && response.headers.get("retry-after") || "").trim();
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const parsed = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.min(parsed, 4000);
+  }
+  return response && response.status === 429 ? 900 : 400 * (attempt + 1);
+}
+
+// Pace each upstream host within this Worker isolate and retry one transient
+// network/429/5xx failure. Edge caching on individual provider fetches reduces
+// repeated identical requests across searches.
+async function fetchSearchProvider(input, init) {
+  const requestUrl = String(input);
+  let hostname = "";
+  try { hostname = new URL(requestUrl).hostname.toLowerCase(); } catch (_) {}
+  if (!hostname) return fetch(input, init);
+
+  const previous = SEARCH_PROVIDER_QUEUES.get(hostname) || Promise.resolve();
+  let release;
+  const turn = new Promise(function (resolve) { release = resolve; });
+  const queued = previous.catch(function () {}).then(function () { return turn; });
+  SEARCH_PROVIDER_QUEUES.set(hostname, queued);
+  await previous.catch(function () {});
+
+  try {
+    const lastRequestAt = SEARCH_PROVIDER_LAST_REQUEST_AT.get(hostname) || 0;
+    const spacing = SEARCH_PROVIDER_MIN_INTERVAL_MS - (Date.now() - lastRequestAt);
+    if (spacing > 0) await waitForSearchProvider(spacing);
+
+    for (let attempt = 0; attempt <= SEARCH_PROVIDER_MAX_RETRIES; attempt++) {
+      let response;
+      try {
+        response = await fetch(input, init);
+      } catch (error) {
+        if (attempt >= SEARCH_PROVIDER_MAX_RETRIES || (init && init.signal && init.signal.aborted)) throw error;
+        await waitForSearchProvider(350 * (attempt + 1));
+        continue;
+      }
+
+      const retryable = response.status === 429 || [500, 502, 503, 504].includes(response.status);
+      if (!retryable || attempt >= SEARCH_PROVIDER_MAX_RETRIES) return response;
+
+      const retryAfter = String(response.headers.get("retry-after") || "").trim();
+      const seconds = Number(retryAfter);
+      const requestedWait = retryAfter
+        ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now())
+        : null;
+      if (Number.isFinite(requestedWait) && requestedWait > 4000) return response;
+
+      const delay = retryAfter && Number.isFinite(requestedWait) && requestedWait >= 0
+        ? requestedWait : searchProviderRetryDelay(response, attempt);
+      try { if (response.body) await response.body.cancel(); } catch (_) {}
+      await waitForSearchProvider(delay);
+    }
+  } finally {
+    SEARCH_PROVIDER_LAST_REQUEST_AT.set(hostname, Date.now());
+    release();
+    if (SEARCH_PROVIDER_QUEUES.get(hostname) === queued) SEARCH_PROVIDER_QUEUES.delete(hostname);
+  }
+}
+
+
 const SEARCH_SCOPES = {
   "facebook:group": "site:facebook.com/groups",
   "facebook:page": "site:facebook.com -site:facebook.com/groups",
@@ -508,13 +581,13 @@ async function fetchPuriliPage(query, page) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: {
         "accept": "application/json",
         "user-agent": "smpost-search-api/1.0"
       },
       signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
+      cf: { cacheTtl: 180, cacheEverything: true }
     });
     if (!response.ok) {
       throw new Error("Purili search returned HTTP " + response.status);
@@ -540,10 +613,10 @@ async function fetchPuriliContext(sourceUrl) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: { "accept": "application/json", "user-agent": "smpost-search-api/1.0" },
       signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
+      cf: { cacheTtl: 300, cacheEverything: true }
     });
     if (!response.ok) return null;
     const payload = await response.json();
@@ -1150,10 +1223,10 @@ async function fetchSearxSearchPage(query) {
       const url = new URL(base + "/search");
       url.searchParams.set("q", query);
       url.searchParams.set("format", "json");
-      const response = await fetch(url.toString(), {
+      const response = await fetchSearchProvider(url.toString(), {
         headers: { "accept": "application/json", "accept-language": searchAcceptLanguage(query), "user-agent": "Mozilla/5.0 (compatible; smpost-search-api/1.0)" },
         signal: controller.signal,
-        cf: { cacheTtl: 0, cacheEverything: false }
+        cf: { cacheTtl: 120, cacheEverything: true }
       });
       if (!response.ok) throw new Error("HTTP " + response.status);
       let payload;
@@ -1179,14 +1252,14 @@ async function fetchBraveSearch(query, limit, apiKey) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: {
         "accept": "application/json",
         "X-Subscription-Token": apiKey,
         "user-agent": "smpost-search-api/1.0"
       },
       signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
+      cf: { cacheTtl: 60, cacheEverything: true }
     });
     if (!response.ok) {
       throw new Error("Brave Search API returned HTTP " + response.status);
@@ -1214,14 +1287,14 @@ async function fetchDuckDuckGoSearchPage(query) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
   try {
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: {
         "accept": "text/html,application/xhtml+xml",
         "accept-language": searchAcceptLanguage(query),
         "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
       },
       signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
+      cf: { cacheTtl: 120, cacheEverything: true }
     });
     if (!response.ok) throw new Error("DuckDuckGo search returned HTTP " + response.status);
     const html = await readResponseTextLimited(response, 400000);
@@ -1267,10 +1340,10 @@ async function fetchFallbackSearchPage(provider, query) {
       const url = new URL("https://r.jina.ai/" + engine);
       url.searchParams.set(provider === "jina-yahoo" ? "p" : "q", query);
       url.searchParams.set("num", "50");
-      const response = await fetch(url.toString(), {
+      const response = await fetchSearchProvider(url.toString(), {
         headers: { "accept": "text/plain", "x-no-cache": "true", "user-agent": "smpost-search-api/1.0" },
         signal: controller.signal,
-        cf: { cacheTtl: 0, cacheEverything: false }
+        cf: { cacheTtl: 120, cacheEverything: true }
       });
       if (!response.ok) throw new Error("Jina Reader returned HTTP " + response.status);
       return extractJinaResults(await response.text());
@@ -1285,14 +1358,14 @@ async function fetchFallbackSearchPage(provider, query) {
       rssUrl.searchParams.set("format", "rss");
       rssUrl.searchParams.set("count", "50");
       try {
-        const rssResponse = await fetch(rssUrl.toString(), {
+        const rssResponse = await fetchSearchProvider(rssUrl.toString(), {
           headers: {
             "accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5",
             "accept-language": searchAcceptLanguage(query),
             "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           },
           signal: controller.signal,
-          cf: { cacheTtl: 0, cacheEverything: false }
+          cf: { cacheTtl: 120, cacheEverything: true }
         });
         if (rssResponse.ok) {
           const rssText = await rssResponse.text();
@@ -1326,14 +1399,14 @@ async function fetchFallbackSearchPage(provider, query) {
     } else {
       url.searchParams.set("count", "50");
     }
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: {
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "accept-language": searchAcceptLanguage(query),
         "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
       },
       signal: controller.signal,
-      cf: { cacheTtl: 0, cacheEverything: false }
+      cf: { cacheTtl: 120, cacheEverything: true }
     });
     if (!response.ok) throw new Error(provider + " search returned HTTP " + response.status);
     const html = await response.text();
@@ -1356,7 +1429,7 @@ async function fetchFreeSerpSearchPage(query, topicQuery) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
   try {
-    const response = await fetch(url.toString(), {
+    const response = await fetchSearchProvider(url.toString(), {
       headers: {
         "accept": "application/json",
         "user-agent": "smpost-search-api/1.0 (public social destination discovery)"
@@ -1408,7 +1481,7 @@ async function fetchRedditDestinationResults(query, platform, targetType, limit,
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 150000);
     try {
-      const response = await fetch(url.toString(), {
+      const response = await fetchSearchProvider(url.toString(), {
         headers: {
           "accept": "application/json",
           "accept-language": searchAcceptLanguage(query),
@@ -1474,7 +1547,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics, minimumSimil
       ? "Facebook public search"
       : "Facebook public search (" + entry.host + ")";
     try {
-      const response = await fetch(url.toString(), {
+      const response = await fetchSearchProvider(url.toString(), {
         headers: {
           "accept": "text/html,application/xhtml+xml",
           "accept-language": searchAcceptLanguage(query),
@@ -1482,7 +1555,7 @@ async function fetchFacebookPublicGroups(query, limit, diagnostics, minimumSimil
         },
         signal: controller.signal,
         redirect: "follow",
-        cf: { cacheTtl: 0, cacheEverything: false }
+        cf: { cacheTtl: 120, cacheEverything: true }
       });
       if (!response.ok) {
         if (Array.isArray(diagnostics)) diagnostics.push({

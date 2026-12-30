@@ -398,10 +398,29 @@ function fetchSearchWithTimeout(url,options,timeoutMs){
 async function fetchDiscoveryJson(params,timeoutMs){
  var query=String(params&&typeof params.toString==='function'?params.toString():params||'');
  async function request(base){
-  var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||150000);
-  var data;
-  try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
-  return {response:response,data:data,base:base};
+  var lastError=null;
+  for(var attempt=0;attempt<2;attempt++){
+   try{
+    var response=await fetchSearchWithTimeout(base+'/api/discover?'+query,{headers:{Accept:'application/json'},cache:'no-store'},timeoutMs||150000);
+    var data;
+    try{data=await response.json()}catch(e){throw new Error('Search backend returned invalid JSON: '+(e.message||'invalid response'))}
+    if(attempt===0&&(response.status===429||[500,502,503,504].indexOf(response.status)!==-1)){
+     await new Promise(function(resolve){setTimeout(resolve,650)});
+     continue;
+    }
+    return {response:response,data:data,base:base};
+   }catch(e){
+    lastError=e;
+    var message=String(e&&e.message||e||'');
+    var retryable=(e&&e.name==='TypeError')||/failed to fetch|network|timed out/i.test(message);
+    if(attempt===0&&retryable){
+     await new Promise(function(resolve){setTimeout(resolve,650)});
+     continue;
+    }
+    throw e;
+   }
+  }
+  throw lastError||new Error('Search request failed.');
  }
  var primary=(SEARCH_API||DEFAULT_SEARCH_API).replace(/\/+$/,''),first=null,firstError=null;
  try{first=await request(primary)}catch(e){firstError=e}

@@ -66,6 +66,46 @@ test("Facebook Group discovery reuses last-known-good verified results after liv
   }
 });
 
+test("Purili transient 503 is retried before destination search falls back", async () => {
+  let puriliCalls = 0;
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "puri.li" && parsed.pathname === "/api/search") {
+      puriliCalls++;
+      if (puriliCalls === 1) return new Response("temporarily unavailable", { status: 503 });
+      return json([{
+        title: "Education Community",
+        url: "https://www.facebook.com/groups/education-community/",
+        description: "Public education community for students and teachers."
+      }]);
+    }
+    if (parsed.hostname === "www.bing.com") {
+      return new Response('<rss version="2.0"><channel></channel></rss>', {
+        status: 200, headers: { "content-type": "application/rss+xml" }
+      });
+    }
+    if (parsed.hostname === "www.facebook.com") return new Response("<html></html>", { status: 200 });
+    if (parsed.hostname === "freeserp.ai") return new Response(JSON.stringify({ index: "web", results: [] }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+    return new Response("Temporary upstream failure", { status: 503 });
+  };
+  try {
+    const params = new URLSearchParams({
+      q: "education", location: "Iraq", platform: "facebook", type: "group",
+      limit: "1", similarity_percent: "60"
+    });
+    const response = await worker.fetch(new Request("https://worker.example/api/discover?" + params, origin));
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.returned, 1, JSON.stringify(body));
+    assert.ok(puriliCalls >= 2, "Purili should be retried after the transient 503");
+    assert.match(body.results[0].url, /education-community/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Bing RSS parser ignores Bing-owned infrastructure URLs", async () => {
   const xml = '<rss version="2.0"><channel>' +
     '<item><title>Bing</title><link>https://www.bing.com/version</link><description>Generic feed</description></item>' +
